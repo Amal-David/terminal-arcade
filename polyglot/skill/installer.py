@@ -459,7 +459,7 @@ def install_all(
     print_only: bool = False,
 ) -> list[HookOutcome]:
     outcomes: list[HookOutcome] = []
-    if pair_id:
+    if pair_id and not print_only:
         set_active_pair_id(pair_id)
 
     if print_only:

@@ -15,7 +15,6 @@ CONFIG_FILE = "config.json"
 DEFAULT_CONFIG = {
     "quote_cadence": 5,
     "context_matching": True,
-    "preferred_genres": ["motivation", "startup", "romance"],
 }
 
 DEFAULT_STATE = {

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import stat
 import tempfile
@@ -264,6 +266,14 @@ class ActivePairPersistenceTests(unittest.TestCase):
             with patch.object(polyglot_storage, "data_dir", return_value=Path(tmp)):
                 polyglot_storage.set_active_pair_id("en-fr")
                 self.assertEqual(polyglot_storage.get_active_pair_id(), "en-fr")
+
+    def test_print_only_does_not_change_active_pair(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(polyglot_storage, "data_dir", return_value=Path(tmp)):
+                polyglot_storage.set_active_pair_id("en-de")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    installer.install_all(pair_id="en-es", print_only=True)
+                self.assertEqual(polyglot_storage.get_active_pair_id(), "en-de")
 
     def test_history_tracks_pair_picks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
