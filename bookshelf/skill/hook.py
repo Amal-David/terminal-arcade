@@ -26,6 +26,8 @@ Install by adding to ~/.claude/settings.json:
 from __future__ import annotations
 
 import json
+import os
+import random
 import sys
 from pathlib import Path
 
@@ -45,6 +47,11 @@ from bookshelf.skill.quote_picker import (  # noqa: E402,F401
 
 
 def main():
+    # Opt-in deterministic picks for scripted demo recordings.
+    seed = os.environ.get("BOOKSHELF_HOOK_SEED")
+    if seed:
+        random.seed(seed)
+
     try:
         input_data = json.load(sys.stdin)
     except (json.JSONDecodeError, Exception):

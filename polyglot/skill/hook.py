@@ -26,6 +26,8 @@ Install via polyglot's TUI installer, or manually add to ~/.claude/settings.json
 from __future__ import annotations
 
 import json
+import os
+import random
 import sys
 from pathlib import Path
 
@@ -43,6 +45,11 @@ from polyglot.skill.phrase_picker import (  # noqa: E402,F401
 
 
 def main() -> None:
+    # Opt-in deterministic picks for scripted demo recordings.
+    seed = os.environ.get("POLYGLOT_HOOK_SEED")
+    if seed:
+        random.seed(seed)
+
     try:
         json.load(sys.stdin)
     except (json.JSONDecodeError, Exception):
