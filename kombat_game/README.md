@@ -31,6 +31,13 @@ terminal-kombat
 | R | Restart match |
 | Q / Esc | Quit |
 
+## The CPU opponent
+
+The CPU remembers your last six hits. Once a basic move has landed twice among
+them, the next one is guarded and answered with a counter, so holding one key
+loses. Mix at least four moves, and use specials and finishers, which are never
+read.
+
 ## Notes
 
 - Requires Python 3.10+ and a curses-capable terminal around 118x38 or larger.

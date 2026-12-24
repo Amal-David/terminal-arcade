@@ -1,3 +1,4 @@
+import itertools
 import random
 import unittest
 from unittest.mock import patch
@@ -57,6 +58,21 @@ def scripted_player(state: kombat.CombatState, frame: int, rng: random.Random) -
         kombat.start_block(state, "player")
     else:
         kombat.start_attack(state, "player", rng.choice(BASIC_ATTACKS))
+
+
+def masher(*attacks: str):
+    """Hold the attack key as fast as the game reads it, stepping in when out of reach."""
+    presses = itertools.cycle(attacks)
+
+    def policy(state: kombat.CombatState, frame: int, rng: random.Random) -> None:
+        if not kombat.can_control(state.player):
+            return
+        if abs(state.enemy.x - state.player.x) > kombat.MIN_FIGHTER_GAP:
+            kombat.move_fighter(state, "player", 1 if state.enemy.x > state.player.x else -1)
+        else:
+            kombat.start_attack(state, "player", next(presses))
+
+    return policy
 
 
 class TerminalKombatRulesTests(unittest.TestCase):
@@ -145,9 +161,38 @@ class TerminalKombatRulesTests(unittest.TestCase):
         wins = sum(play_match(index, seed, scripted_player) == "player" for index, seed in matches)
         idle_winners = {play_match(index, seed, lambda *_: None) for index, seed in matches}
 
-        self.assertGreaterEqual(wins / len(matches), 0.4)
-        self.assertLessEqual(wins / len(matches), 0.8)
+        self.assertGreaterEqual(wins / len(matches), 0.2)
+        self.assertLessEqual(wins / len(matches), 0.5)
         self.assertEqual({"enemy"}, idle_winners)
+
+    def test_repeating_one_or_two_moves_loses(self) -> None:
+        for attacks in [*((a,) for a in BASIC_ATTACKS), ("low_kick", "sweep"), ("heavy", "throw")]:
+            with self.subTest(attacks=attacks):
+                wins = sum(
+                    play_match(index, seed, masher(*attacks)) == "player"
+                    for index in range(3)
+                    for seed in range(5)
+                )
+                self.assertLessEqual(wins, 1)
+
+    def test_cpu_counters_a_repeated_move_but_not_a_varied_one(self) -> None:
+        def third_hit(*attacks: str) -> kombat.CombatState:
+            state = kombat.new_match()
+            for attack in attacks:
+                state.player.action_timer = state.player.cooldown = 0
+                walk_in(state)
+                self.assertTrue(kombat.start_attack(state, "player", attack))
+            with patch("kombat_game.game.CPU_DECISION_CHANCE", 0):
+                kombat.update_state(state)
+            return state
+
+        repeated = third_hit("low_kick", "low_kick", "low_kick")
+        self.assertIn("reads your low kick", repeated.message)
+        self.assertLess(repeated.player.health, repeated.player.spec.max_health)
+
+        varied = third_hit("low_kick", "low_kick", "kick")
+        self.assertEqual(varied.player.spec.max_health, varied.player.health)
+        self.assertGreater(varied.enemy.hit_stun, 0)
 
     def test_block_reduces_incoming_damage_and_builds_defender_meter(self) -> None:
         unblocked = kombat.new_match()
