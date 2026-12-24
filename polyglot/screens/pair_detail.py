@@ -7,7 +7,7 @@ import textwrap
 
 from polyglot.data.pairs import LanguagePair, PhraseEntry
 from polyglot.ui.widgets import draw_box, init_colors, safe_addstr
-from terminal_arcade.ui import hide_cursor
+from terminal_arcade.ui import prepare_screen
 
 CATEGORY_TABS = ("script", "vocab", "phrase", "sentence")
 QUIT_KEYS = {ord("q"), ord("Q"), 27}
@@ -117,7 +117,7 @@ def _render(
 
 def open_detail(stdscr, pair: LanguagePair) -> str:
     """Returns one of 'back', 'install', 'cadence', 'print'."""
-    hide_cursor()
+    prepare_screen()
     stdscr.keypad(True)
     stdscr.timeout(150)
     has_color = init_colors()

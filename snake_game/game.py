@@ -7,7 +7,7 @@ import random
 import time
 from dataclasses import dataclass, field
 
-from terminal_arcade.ui import hide_cursor, safe_addstr
+from terminal_arcade.ui import prepare_screen, safe_addstr
 
 from .storage import load_high_score, save_high_score
 
@@ -470,7 +470,7 @@ def render(stdscr, state: GameState, has_color: bool) -> None:
 # ── Main Loop ────────────────────────────────────────────────────────────────
 
 def main(stdscr) -> None:
-    hide_cursor()
+    prepare_screen()
     stdscr.nodelay(True)
     stdscr.timeout(0)
     has_color = init_colors()

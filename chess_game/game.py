@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import random
 import time
 
-from terminal_arcade.ui import hide_cursor, safe_addstr
+from terminal_arcade.ui import prepare_screen, safe_addstr
 
 from .core import (
     DIFFICULTIES,
@@ -594,7 +594,7 @@ def drive_engine_turn(state: GameState) -> None:
 
 
 def main(stdscr) -> None:
-    hide_cursor()
+    prepare_screen()
     stdscr.nodelay(True)
     stdscr.keypad(True)
     stdscr.timeout(100)

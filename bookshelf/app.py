@@ -5,7 +5,7 @@ from __future__ import annotations
 import curses
 import sys
 
-from terminal_arcade.ui import hide_cursor
+from terminal_arcade.ui import prepare_screen
 
 from bookshelf.data.books import Book, load_all_books
 from bookshelf.data.quotes import QUOTES
@@ -51,7 +51,7 @@ def _quotes_for_book(book: Book) -> list:
 
 def main(stdscr) -> None:
     # Setup
-    hide_cursor()
+    prepare_screen()
     stdscr.nodelay(True)
     stdscr.timeout(50)  # 20 FPS
     init_colors()

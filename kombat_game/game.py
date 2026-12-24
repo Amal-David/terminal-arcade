@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from typing import Literal
 
-from terminal_arcade.ui import hide_cursor, safe_addstr
+from terminal_arcade.ui import prepare_screen, safe_addstr
 
 FPS = 20
 FRAME_TIME = 1.0 / FPS
@@ -1272,7 +1272,7 @@ def _handle_play_key(state: CombatState, key: int) -> CombatState:
 
 
 def main(stdscr) -> None:
-    hide_cursor()
+    prepare_screen()
     stdscr.keypad(True)
     stdscr.timeout(20)
     has_color = init_colors()

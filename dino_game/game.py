@@ -5,7 +5,7 @@ import random
 import time
 from dataclasses import dataclass, field
 
-from terminal_arcade.ui import hide_cursor, safe_addstr
+from terminal_arcade.ui import prepare_screen, safe_addstr
 
 from .assets import (
     BIOME_BACKDROP_TILES,
@@ -949,7 +949,7 @@ def render_game_over(stdscr, state: GameState, height: int, width: int, has_colo
 
 
 def main(stdscr) -> None:
-    hide_cursor()
+    prepare_screen()
 
     stdscr.nodelay(True)
     stdscr.timeout(0)

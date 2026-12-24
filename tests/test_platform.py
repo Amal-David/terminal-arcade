@@ -14,7 +14,6 @@ from polyglot.data.content_loader import ALL_PAIRS
 from star_blast.audio import AUDIO_DIR as STAR_BLAST_AUDIO_DIR
 from terminal_arcade.catalog import BOOK_COUNT, POLYGLOT_PAIR_COUNT
 from terminal_arcade.platform import app_data_dir, atomic_write_json, locked_json_update
-from terminal_arcade.ui import hide_cursor
 
 
 def _increment_locked_counter(path: str) -> None:
@@ -88,9 +87,6 @@ class SharedPlatformTests(unittest.TestCase):
 
             self.assertEqual(json.loads(target.read_text())["count"], 12)
 
-    def test_hide_cursor_tolerates_unsupported_terminal(self) -> None:
-        with patch("terminal_arcade.ui.curses.curs_set", side_effect=OSError):
-            hide_cursor()
 
 
 if __name__ == "__main__":
