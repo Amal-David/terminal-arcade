@@ -35,7 +35,7 @@ Start one directly with `python3 -m terminal_arcade tetris`.
 | [![Star Blast, a ship firing at a carrier and enemy craft](assets/screenshots/star_blast_gameplay.png)](star_blast/README.md)<br>**[Star Blast](star_blast/README.md)**<br>Space shooter with bosses, a campaign and endless mode | [![Terminal Kombat, Volt kicking Nyx](assets/screenshots/kombat_gameplay.png)](kombat_game/README.md)<br>**[Terminal Kombat](kombat_game/README.md)**<br>One-on-one fighter whose CPU punishes repeated moves |
 | [![Dino Run, a dinosaur jumping over plants](assets/screenshots/dino_gameplay.png)](dino_game/README.md)<br>**[Dino Run](dino_game/README.md)**<br>Endless runner with 10 dinosaurs, 3 biomes and a roar | [![Snake heading for food](assets/screenshots/snake_gameplay.png)](snake_game/README.md)<br>**[Snake](snake_game/README.md)**<br>The Nokia classic, with bonus food and rising speed |
 
-The games draw in pixel art on any terminal with 256 colours, including the Mac's own Terminal. Press `Tab` in any game to switch to the classic text look.
+The games draw in pixel art on any terminal with 256 colours. Press `Tab` in any game to switch to the classic text look.
 
 ## Companions
 

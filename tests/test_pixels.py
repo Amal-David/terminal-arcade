@@ -115,6 +115,44 @@ class ArtCoverageTests(unittest.TestCase):
             self.assertGreaterEqual(sprite.height, spec.height * 2, kind)
 
 
+class EveryStateDrawsTests(unittest.TestCase):
+    """Pixel graphics are the default, so a state without art would crash a game mid-play."""
+
+    def test_kombat_draws_every_action_and_phase(self) -> None:
+        actions = [*kombat.ATTACKS, "idle", "walk", "crouch", "jump", "block", "hit", "ko", "victory"]
+        for index in range(len(kombat.build_roster())):
+            state = kombat.new_match(index)
+            for action in actions:
+                state.player.action = state.enemy.action = action
+                for timer in (0, 1, 4):
+                    state.player.action_timer = state.enemy.action_timer = state.player.walk_timer = timer
+                    kombat._game_frame(kombat.MIN_WIDTH, kombat.MIN_HEIGHT, state)
+            for phase in ("paused", "round_over", "match_over"):
+                for winner in ("player", "enemy", None):
+                    state.phase, state.last_winner = phase, winner
+                    state.enemy.health = 0 if winner == "player" else 50
+                    kombat._game_frame(kombat.MIN_WIDTH, kombat.MIN_HEIGHT, state)
+
+    def test_star_blast_draws_every_ending(self) -> None:
+        for screen in ("gameover", "cleared"):
+            state = star.GameState()
+            star.start_game(state, 80)
+            star.finish_session(state, screen, "The end")
+            frame = star._game_frame(state, star.MIN_WIDTH, star.MIN_HEIGHT)
+            self.assertIn(state.result_hint, [label[2] for label in frame.labels])
+        for kind in ("spark", "enemy", "player", "boss"):
+            for stage in range(6):
+                star_blast.art.blast(kind, stage)
+
+    def test_dino_draws_every_pose(self) -> None:
+        audio = SimpleNamespace(notice=None)
+        for key in dino.DINOSAUR_ORDER:
+            for change in ("is_paused", "is_jumping", "is_ducking", "is_dead", "roar_timer"):
+                state = dino.GameState(selected_dino=key, started=True)
+                setattr(state, change, 5 if change == "roar_timer" else True)
+                dino._game_frame(state, audio, dino.MIN_WIDTH, dino.MIN_HEIGHT)
+
+
 class SmallestWindowTests(unittest.TestCase):
     """Every screen must draw, with its text on screen, at the smallest size a game accepts."""
 
