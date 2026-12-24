@@ -5,8 +5,11 @@ import random
 import time
 from dataclasses import dataclass, field
 
+from terminal_arcade import pixels
+from terminal_arcade.pixels import rgb
 from terminal_arcade.ui import prepare_screen, safe_addstr
 
+from . import art
 from .assets import (
     BIOME_BACKDROP_TILES,
     BIOME_GROUNDS,
@@ -76,6 +79,8 @@ TITLE_NUMBER_KEYS = {
     ord("9"): 8,
     ord("0"): 9,
 }
+
+TITLE_CONTROLS = "SPACE/UP jump  DOWN duck  X roar  P pause  M mute  Tab graphics  Q quit"
 
 HERO_STANDING_BOX = (8, 6)
 HERO_DUCK_BOX = (9, 3)
@@ -158,6 +163,7 @@ class GameState:
 
     obstacles: list[Obstacle] = field(default_factory=list)
     ground_offset: float = 0.0
+    distance: float = 0.0
     ground_rough: bool = False
     ground_segment_remaining: float = 0.0
     family_history: list[str] = field(default_factory=list)
@@ -499,6 +505,8 @@ def handle_input(stdscr, state: GameState, audio: AudioManager) -> str | None:
     for key in keys:
         if key in MUTE_KEYS:
             audio.toggle_mute()
+        elif key == pixels.TOGGLE_KEY:
+            pixels.toggle()
 
     has_jump = any(key in JUMP_KEYS for key in keys)
     has_duck = any(key in DUCK_KEYS for key in keys)
@@ -627,6 +635,7 @@ def spawn_obstacle_group(
 
 
 def update_obstacles(state: GameState, screen_width: int, rng: random.Random) -> None:
+    state.distance += state.speed
     for obstacle in state.obstacles:
         obstacle.x -= state.speed + obstacle.speed_offset
 
@@ -736,6 +745,7 @@ def reset_state(state: GameState) -> None:
     state.duck_timer = 0
     state.obstacles.clear()
     state.ground_offset = 0.0
+    state.distance = 0.0
     state.ground_rough = False
     state.ground_segment_remaining = 0.0
     state.family_history.clear()
@@ -786,6 +796,11 @@ def render(stdscr, state: GameState, audio: AudioManager) -> None:
         safe_addstr(stdscr, height // 2, max(0, (width - len(message)) // 2), message)
         stdscr.refresh()
         return
+    if pixels.active():
+        draw = _game_frame if state.started else _title_frame
+        draw(state, audio, width, height).show(stdscr)
+        stdscr.refresh()
+        return
 
     try:
         stdscr.bkgd(" ", 0)
@@ -813,6 +828,86 @@ def render(stdscr, state: GameState, audio: AudioManager) -> None:
             render_game_over(stdscr, state, height, width, has_color)
 
     stdscr.refresh()
+
+
+def _pixel_pose(state: GameState) -> tuple[str, int]:
+    if state.is_dead:
+        return "hit", 0
+    if state.roar_timer > 0:
+        return "roar", 0
+    if state.is_jumping:
+        return "jump", 0
+    return ("duck" if state.is_ducking else "run"), state.frame_count % art.RUN_STEPS
+
+
+def _title_frame(state: GameState, audio: AudioManager, width: int, height: int) -> pixels.Frame:
+    floor = (height - 5) * 2
+    biome = tuple(BIOME_LABELS)[state.frame_count // 160 % len(BIOME_LABELS)]
+    frame = art.landscape(biome, width, height, floor, state.frame_count * 1.5)
+    key = selected_dinosaur_key(state)
+    scale = 1.0 if height >= 26 else art.RUN_SCALE
+    pose = "roar" if state.frame_count // 18 % 5 == 4 else "run"
+    sprite = art.dinosaur(key, pose, state.frame_count % art.RUN_STEPS, scale)
+    frame.stamp(sprite, width // 2 - 25 * scale, floor + 1 - art.DINO_GROUND)
+
+    frame.center(1, " D I N O   R U N ", rgb("ffd700"), pixels.INK)
+    position = f"{DINOSAUR_ORDER.index(key) + 1}/{len(DINOSAUR_ORDER)}"
+    frame.center(3, f" \u2190  {position}  {DINOSAUR_NAMES[key]}  \u2192 ", pixels.INK, art.LOOKS[key].skin)
+    frame.rect(0, (height - 4) * 2, width, 8, pixels.INK)
+    cell = width // 5
+    for index, other in enumerate(DINOSAUR_ORDER):
+        label = f"{(index + 1) % 10} {DINOSAUR_SHORT_NAMES[other]}"
+        color = art.LOOKS[other].skin if other == key else rgb("8a8a8a")
+        frame.text(index % 5 * cell + (cell - len(label)) // 2, height - 4 + index // 5, label, color)
+    if state.frame_count // 10 % 2:
+        frame.center(height - 2, "Press SPACE or ENTER to run", pixels.WHITE)
+    frame.center(height - 1, audio.notice or TITLE_CONTROLS, rgb("8a8a8a"))
+    return frame
+
+
+def _game_frame(state: GameState, audio: AudioManager, width: int, height: int) -> pixels.Frame:
+    floor = (height - 3) * 2
+    frame = art.landscape(state.current_biome, width, height, floor, state.distance)
+    for obstacle in state.obstacles:
+        sprite = art.hazard(obstacle.hazard_name, state.frame_count // 4 % 2)
+        middle = int(obstacle.x) + hazard_width(obstacle.hazard_name) / 2
+        lift = obstacle.y_offset * 2 + (3 if obstacle.family == FAMILY_FLYER else 1)
+        frame.stamp(sprite, middle - sprite.width / 2, floor - sprite.height + lift)
+    pose, step = _pixel_pose(state)
+    # The hit area is centred on column 20, where the legs are.
+    hero_y = floor + 1 + int(state.dino_y) * 2
+    frame.stamp(art.dinosaur(selected_dinosaur_key(state), pose, step), 3, hero_y - art.DINO_GROUND)
+    if state.roar_timer > 0:
+        frame.stamp(art.roar_wave(state.roar_timer % 4), 34, hero_y - 37)
+
+    night = state.current_biome == "basalt"
+    ink = rgb("ffffaf") if night else rgb("00005f")
+    frame.text(2, 0, BIOME_LABELS[state.current_biome], ink)
+    if state.score_flash_timer > 0:
+        state.score_flash_timer -= 1
+    if state.score_flash_timer % 2 == 0:
+        frame.text(width - 7, 0, f"{state.score:05d}", ink)
+    if state.high_score > 0:
+        frame.text(width - 17, 0, f"HI {state.high_score:05d}", ink)
+    ready = state.roar_charge >= ROAR_CHARGE_MAX
+    frame.text(2, 1, "ROAR", ink)
+    frame.rect(7, 2, 22, 2, pixels.INK)
+    frame.rect(8, 2, int(state.roar_charge / ROAR_CHARGE_MAX * 20), 2, rgb("ff5f00") if ready else rgb("ffaf00"))
+    if ready:
+        frame.text(30, 1, "press X!", ink)
+
+    if state.banner_timer > 0:
+        frame.center(3, f" {state.banner_text} ", rgb("ffd700"), pixels.INK)
+    if state.is_paused:
+        frame.center(height // 2 - 1, " PAUSED   P resume ", pixels.INK, rgb("ffd700"))
+    if state.is_dead:
+        state.death_anim_frame += 1
+        lines = [("G A M E   O V E R", rgb("ff5f5f")), (f"Score {state.score:05d}   Best {state.high_score:05d}", pixels.WHITE)]
+        if state.new_high_score:
+            lines.append(("New best!", rgb("ffd700")))
+        lines.append(("Press ENTER or SPACE to retry", rgb("bcbcbc")))
+        frame.panel(lines)
+    return frame
 
 
 def render_title(stdscr, state: GameState, audio: AudioManager, height: int, width: int, ground_y: int, has_color: bool) -> None:
@@ -856,7 +951,7 @@ def render_title(stdscr, state: GameState, audio: AudioManager, height: int, wid
     if (state.frame_count // 10) % 2:
         safe_addstr(stdscr, roster_y + 2, max(0, (width - len(start)) // 2), start, curses.A_BOLD)
 
-    controls = "SPACE/UP jump  DOWN duck  X roar  P pause  M mute  Q/Esc quit"
+    controls = TITLE_CONTROLS
     safe_addstr(stdscr, height - 2, max(0, (width - len(controls)) // 2), controls, curses.A_DIM)
     if audio.notice:
         safe_addstr(stdscr, height - 1, max(0, (width - len(audio.notice)) // 2), audio.notice, curses.A_DIM)
@@ -963,6 +1058,7 @@ def main(stdscr) -> None:
     stdscr.nodelay(True)
     stdscr.timeout(0)
     init_colors()
+    pixels.start(curses.has_colors())
 
     state = GameState(high_score=load_high_score())
     audio = AudioManager()
