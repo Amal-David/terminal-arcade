@@ -45,6 +45,9 @@ DINO_X = 10
 SCORE_FLASH_FRAMES = 6
 BIOME_LENGTH = 300
 BANNER_FRAMES = 40
+# Terminals wait about this long before they start repeating a held key.
+DUCK_PRESS_FRAMES = FPS // 2
+DUCK_REPEAT_FRAMES = 4
 
 ROAR_CHARGE_MAX = 100.0
 ROAR_CHARGE_PER_FRAME = 0.65
@@ -58,6 +61,7 @@ ROAR_KEYS = {ord("x"), ord("X")}
 RESTART_KEYS = {ord(" "), ord("r"), ord("R"), 10, 13}
 QUIT_KEYS = {ord("q"), ord("Q"), 27}
 PAUSE_KEYS = {ord("p"), ord("P")}
+MUTE_KEYS = {ord("m"), ord("M")}
 SELECT_LEFT_KEYS = {curses.KEY_LEFT, ord("a"), ord("A")}
 SELECT_RIGHT_KEYS = {curses.KEY_RIGHT, ord("d"), ord("D")}
 TITLE_NUMBER_KEYS = {
@@ -492,6 +496,10 @@ def handle_input(stdscr, state: GameState, audio: AudioManager) -> str | None:
     if any(key in QUIT_KEYS for key in keys):
         return "quit"
 
+    for key in keys:
+        if key in MUTE_KEYS:
+            audio.toggle_mute()
+
     has_jump = any(key in JUMP_KEYS for key in keys)
     has_duck = any(key in DUCK_KEYS for key in keys)
     has_roar = any(key in ROAR_KEYS for key in keys)
@@ -544,8 +552,9 @@ def handle_input(stdscr, state: GameState, audio: AudioManager) -> str | None:
             if state.dino_vy < 0:
                 state.dino_vy = 1.0
         else:
+            hold = DUCK_REPEAT_FRAMES if state.is_ducking else DUCK_PRESS_FRAMES
             state.is_ducking = True
-            state.duck_timer = 4
+            state.duck_timer = max(state.duck_timer, hold)
     else:
         if state.duck_timer > 0:
             state.duck_timer -= 1
@@ -847,7 +856,7 @@ def render_title(stdscr, state: GameState, audio: AudioManager, height: int, wid
     if (state.frame_count // 10) % 2:
         safe_addstr(stdscr, roster_y + 2, max(0, (width - len(start)) // 2), start, curses.A_BOLD)
 
-    controls = "SPACE/UP jump  DOWN duck  X roar  P pause  Q/Esc quit"
+    controls = "SPACE/UP jump  DOWN duck  X roar  P pause  M mute  Q/Esc quit"
     safe_addstr(stdscr, height - 2, max(0, (width - len(controls)) // 2), controls, curses.A_DIM)
     if audio.notice:
         safe_addstr(stdscr, height - 1, max(0, (width - len(audio.notice)) // 2), audio.notice, curses.A_DIM)
@@ -962,15 +971,11 @@ def main(stdscr) -> None:
     try:
         while True:
             frame_start = time.monotonic()
-            state.frame_count += 1
+            if not state.is_paused:
+                state.frame_count += 1
 
             action = handle_input(stdscr, state, audio)
             if action == "quit":
-                if state.high_score_dirty:
-                    try:
-                        save_high_score(state.high_score)
-                    except OSError:
-                        pass
                 break
             if action == "restart":
                 reset_state(state)
@@ -1010,6 +1015,11 @@ def main(stdscr) -> None:
             sleep_ms = max(1, int((FRAME_TIME - elapsed) * 1000))
             curses.napms(sleep_ms)
     finally:
+        if state.high_score_dirty:
+            try:
+                save_high_score(state.high_score)
+            except OSError:
+                pass
         audio.stop()
 
 

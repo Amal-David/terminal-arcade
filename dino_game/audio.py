@@ -14,12 +14,18 @@ class AudioManager:
         self.player = shutil.which("afplay")
         self.enabled = self.player is not None and AUDIO_DIR.exists()
         self.notice = None if self.enabled else "Audio unavailable"
+        self.muted = False
         self._music_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._music_process: subprocess.Popen[bytes] | None = None
 
+    def toggle_mute(self) -> None:
+        self.muted = not self.muted
+        if self.muted:
+            self.stop()
+
     def start_music(self) -> None:
-        if not self.enabled or self._music_thread is not None:
+        if not self.enabled or self.muted or self._music_thread is not None:
             return
         loop_path = AUDIO_DIR / "game_loop.wav"
         if not loop_path.exists():
@@ -49,7 +55,7 @@ class AudioManager:
             self._music_process = None
 
     def play(self, sound_name: str) -> None:
-        if not self.enabled:
+        if not self.enabled or self.muted:
             return
         sound_path = AUDIO_DIR / f"{sound_name}.wav"
         if not sound_path.exists():

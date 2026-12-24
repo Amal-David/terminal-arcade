@@ -2,10 +2,12 @@ import random
 import unittest
 from unittest.mock import MagicMock, patch
 
+from dino_game.audio import AudioManager
 from dino_game.assets import DINOSAUR_FRAMES, DINOSAUR_ORDER
 from dino_game.generated_svg_frames import SVG_TYRANT_FRAMES
 from dino_game.game import (
     CLEAR_TIME_FRAMES,
+    FPS,
     FAMILY_FLYER,
     FAMILY_GROUND_LARGE,
     FAMILY_GROUND_SMALL,
@@ -33,6 +35,7 @@ from dino_game.game import (
     choose_spawn_group,
     cycle_dinosaur,
     group_render_width,
+    handle_input,
     hazard_width,
     main,
     render,
@@ -213,6 +216,49 @@ class GameplayTests(unittest.TestCase):
         self.assertEqual(DINOSAUR_ORDER[0], selected_dinosaur_key(state))
 
 
+class InputTests(unittest.TestCase):
+    def press(self, state: GameState, *keys: int, audio=None) -> None:
+        pending = iter([*keys, -1])
+        handle_input(MagicMock(getch=lambda: next(pending)), state, audio or SilentAudio())
+
+    def test_held_duck_survives_the_key_repeat_delay(self) -> None:
+        state = GameState(started=True)
+        self.press(state, ord("s"))
+        for _ in range(FPS // 2):
+            self.press(state)
+            self.assertTrue(state.is_ducking)
+        self.press(state, ord("s"))
+        for _ in range(FPS // 4):
+            self.press(state)
+        self.assertFalse(state.is_ducking, "releasing a held duck must still stand up quickly")
+
+    def test_jump_cancels_a_fresh_duck(self) -> None:
+        state = GameState(started=True)
+        self.press(state, ord("s"))
+        self.press(state, ord(" "))
+        self.assertTrue(state.is_jumping)
+        self.assertFalse(state.is_ducking)
+
+    def test_m_silences_everything_until_pressed_again(self) -> None:
+        with (
+            patch("dino_game.audio.shutil.which", return_value="afplay"),
+            patch("dino_game.audio.subprocess.Popen") as popen,
+            patch("dino_game.audio.threading.Thread") as thread,
+        ):
+            audio = AudioManager()
+            state = GameState(started=True, is_paused=True)
+            self.press(state, ord("m"), audio=audio)
+            audio.play("jump")
+            audio.start_music()
+            popen.assert_not_called()
+            thread.assert_not_called()
+            self.press(state, ord("m"), audio=audio)
+            audio.play("jump")
+            audio.start_music()
+            popen.assert_called_once()
+            thread.assert_called_once()
+
+
 class PauseTests(unittest.TestCase):
     def draw(self, state: GameState) -> list:
         stdscr = MagicMock()
@@ -258,7 +304,7 @@ class PauseTests(unittest.TestCase):
             patch("dino_game.game.curses.has_colors", return_value=False),
             patch("dino_game.game.curses.napms"),
             patch("dino_game.game.load_high_score", return_value=0),
-            patch("dino_game.game.save_high_score"),
+            patch("dino_game.game.save_high_score") as self.save,
             patch("dino_game.game.GameState", return_value=state),
             patch("dino_game.game.AudioManager", return_value=audio),
         ):
@@ -281,3 +327,21 @@ class PauseTests(unittest.TestCase):
         self.assertEqual((True, False), frames[30])
         self.assertEqual((True, False), frames[-1])
         self.assertEqual(0, state.score)
+
+    def test_animation_clock_stops_while_paused(self) -> None:
+        state = GameState(started=True)
+        self.play(state, {10: ord("p"), 60: ord("q")}, lambda _frame: (30, 100))
+        self.assertEqual(10, state.frame_count)
+
+    def test_interrupted_run_keeps_its_best_score(self) -> None:
+        state = GameState(started=True, score=99, high_score=99)
+
+        def size(frame: int) -> tuple[int, int]:
+            if frame == 5:
+                raise KeyboardInterrupt
+            return (30, 100)
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.play(state, {}, size)
+        self.save.assert_called_once_with(state.high_score)
+        self.assertGreater(state.high_score, 99)

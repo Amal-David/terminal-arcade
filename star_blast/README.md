@@ -20,7 +20,7 @@ star-blast
 | `Left` / `A` | Move left |
 | `Right` / `D` | Move right |
 | `Space` | Fire, or hold for repeated shots on terminals with key repeat |
-| `F` | Toggle autofire on / off |
+| `F` | Toggle autofire (on by default) |
 | `P` | Pause / Resume |
 | `A` / `D` / `←` / `→` | Change mode on title screen |
 | `1` / `2` | Pick Campaign / Endless |

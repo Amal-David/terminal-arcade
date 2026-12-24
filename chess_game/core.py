@@ -136,7 +136,7 @@ class UndoState:
     en_passant: tuple[int, int] | None
     halfmove_clock: int
     fullmove_number: int
-    repetition_key: str
+    repetition_key: str = ""
     was_en_passant: bool = False
     rook_from: tuple[int, int] | None = None
     rook_to: tuple[int, int] | None = None
@@ -385,7 +385,7 @@ def legal_move_from_text(position: Position, text: str) -> Move | None:
     return None
 
 
-def generate_pseudo_moves(position: Position, captures_only: bool = False) -> list[Move]:
+def generate_pseudo_moves(position: Position) -> list[Move]:
     white = position.white_to_move
     moves: list[Move] = []
     for row in range(8):
@@ -395,32 +395,27 @@ def generate_pseudo_moves(position: Position, captures_only: bool = False) -> li
                 continue
             upper = piece.upper()
             if upper == "P":
-                moves.extend(generate_pawn_moves(position, row, col, captures_only))
+                moves.extend(generate_pawn_moves(position, row, col))
             elif upper == "N":
                 for drow, dcol in KNIGHT_STEPS:
                     nrow, ncol = row + drow, col + dcol
                     if not inside(nrow, ncol):
                         continue
                     target = position.board[nrow][ncol]
-                    if target == "." and captures_only:
-                        continue
                     if target == "." or capturable_enemy(target, white):
                         moves.append(create_move(row, col, nrow, ncol))
             elif upper in {"B", "R", "Q"}:
                 dirs = BISHOP_DIRS if upper == "B" else ROOK_DIRS if upper == "R" else QUEEN_DIRS
-                moves.extend(generate_slider_moves(position, row, col, dirs, captures_only))
+                moves.extend(generate_slider_moves(position, row, col, dirs))
             elif upper == "K":
                 for drow, dcol in KING_STEPS:
                     krow, kcol = row + drow, col + dcol
                     if not inside(krow, kcol):
                         continue
                     target = position.board[krow][kcol]
-                    if target == "." and captures_only:
-                        continue
                     if target == "." or piece_color(target) != white:
                         moves.append(create_move(row, col, krow, kcol))
-                if not captures_only:
-                    moves.extend(generate_castling_moves(position, row, col))
+                moves.extend(generate_castling_moves(position, row, col))
     return moves
 
 
@@ -429,7 +424,6 @@ def generate_slider_moves(
     row: int,
     col: int,
     directions: tuple[tuple[int, int], ...],
-    captures_only: bool,
 ) -> list[Move]:
     white = position.white_to_move
     moves: list[Move] = []
@@ -438,8 +432,7 @@ def generate_slider_moves(
         while inside(nrow, ncol):
             target = position.board[nrow][ncol]
             if target == ".":
-                if not captures_only:
-                    moves.append(create_move(row, col, nrow, ncol))
+                moves.append(create_move(row, col, nrow, ncol))
             else:
                 if capturable_enemy(target, white):
                     moves.append(create_move(row, col, nrow, ncol))
@@ -449,7 +442,7 @@ def generate_slider_moves(
     return moves
 
 
-def generate_pawn_moves(position: Position, row: int, col: int, captures_only: bool) -> list[Move]:
+def generate_pawn_moves(position: Position, row: int, col: int) -> list[Move]:
     piece = position.board[row][col]
     white = piece.isupper()
     direction = -1 if white else 1
@@ -458,7 +451,7 @@ def generate_pawn_moves(position: Position, row: int, col: int, captures_only: b
     moves: list[Move] = []
 
     next_row = row + direction
-    if inside(next_row, col) and position.board[next_row][col] == "." and not captures_only:
+    if inside(next_row, col) and position.board[next_row][col] == ".":
         if next_row == promotion_row:
             for promo in "QRBN":
                 moves.append(create_move(row, col, next_row, col, promo))
@@ -509,14 +502,13 @@ def generate_castling_moves(position: Position, row: int, col: int) -> list[Move
     return moves
 
 
-def generate_legal_moves(position: Position, captures_only: bool = False) -> list[Move]:
+def generate_legal_moves(position: Position) -> list[Move]:
     legal: list[Move] = []
-    for move in generate_pseudo_moves(position, captures_only):
-        undo = apply_move(position, move)
+    for move in generate_pseudo_moves(position):
+        make_move(position, move)
         if not in_check(position, not position.white_to_move):
             legal.append(move)
-        undo_move(position)
-        assert undo is not None
+        unmake_move(position)
     return legal
 
 
@@ -526,11 +518,11 @@ def remove_castling_right(rights: str, flags: str) -> str:
     return rights
 
 
-def apply_move(position: Position, move: Move) -> UndoState:
+def make_move(position: Position, move: Move) -> UndoState:
+    """Play *move* without counting the new position towards repetition."""
     piece = position.board[move.from_row][move.from_col]
     target = position.board[move.to_row][move.to_col]
     white = piece.isupper()
-    prev_key = position_key(position)
 
     undo = UndoState(
         move=move,
@@ -540,7 +532,6 @@ def apply_move(position: Position, move: Move) -> UndoState:
         en_passant=position.en_passant,
         halfmove_clock=position.halfmove_clock,
         fullmove_number=position.fullmove_number,
-        repetition_key=prev_key,
     )
 
     position.board[move.from_row][move.from_col] = "."
@@ -601,21 +592,29 @@ def apply_move(position: Position, move: Move) -> UndoState:
         position.fullmove_number += 1
     position.white_to_move = not position.white_to_move
 
-    new_key = position_key(position)
-    position.position_counts[new_key] = position.position_counts.get(new_key, 0) + 1
     position.history.append(undo)
     return undo
 
 
-def undo_move(position: Position) -> UndoState:
-    undo = position.history.pop()
-    current_key = position_key(position)
-    count = position.position_counts.get(current_key, 0)
-    if count <= 1:
-        position.position_counts.pop(current_key, None)
-    else:
-        position.position_counts[current_key] = count - 1
+def apply_move(position: Position, move: Move) -> UndoState:
+    undo = make_move(position, move)
+    undo.repetition_key = position_key(position)
+    position.position_counts[undo.repetition_key] = position.position_counts.get(undo.repetition_key, 0) + 1
+    return undo
 
+
+def undo_move(position: Position) -> UndoState:
+    reached_key = position.history[-1].repetition_key
+    count = position.position_counts.get(reached_key, 0)
+    if count <= 1:
+        position.position_counts.pop(reached_key, None)
+    else:
+        position.position_counts[reached_key] = count - 1
+    return unmake_move(position)
+
+
+def unmake_move(position: Position) -> UndoState:
+    undo = position.history.pop()
     position.white_to_move = not position.white_to_move
     position.castling = undo.castling
     position.en_passant = undo.en_passant
@@ -663,12 +662,12 @@ def move_priority(position: Position, move: Move, tt_move: Move | None = None) -
     return score
 
 
-def ordered_moves(position: Position, captures_only: bool = False, tt_move: Move | None = None) -> list[Move]:
-    moves = generate_legal_moves(position, captures_only)
+def ordered_moves(position: Position, moves: list[Move], tt_move: Move | None = None) -> list[Move]:
     return sorted(moves, key=lambda move: move_priority(position, move, tt_move), reverse=True)
 
 
-def game_outcome(position: Position) -> tuple[str, str] | None:
+def game_outcome(position: Position, legal: list[Move] | None = None) -> tuple[str, str] | None:
+    """Report a finished game; pass *legal* when the moves are already generated."""
     key = position_key(position)
     if position.position_counts.get(key, 0) >= 3:
         return ("draw", "Draw by repetition")
@@ -677,7 +676,8 @@ def game_outcome(position: Position) -> tuple[str, str] | None:
     if is_insufficient_material(position):
         return ("draw", "Draw by insufficient material")
 
-    legal = generate_legal_moves(position)
+    if legal is None:
+        legal = generate_legal_moves(position)
     if legal:
         return None
     if in_check(position, position.white_to_move):
@@ -700,7 +700,7 @@ def is_insufficient_material(position: Position) -> bool:
 def mobility_count(position: Position, white: bool) -> int:
     current = position.white_to_move
     position.white_to_move = white
-    count = len(generate_pseudo_moves(position, captures_only=False))
+    count = len(generate_pseudo_moves(position))
     position.white_to_move = current
     return count
 
@@ -771,14 +771,13 @@ def center_control_score(position: Position, white: bool) -> int:
     return score
 
 
-def evaluate(position: Position) -> int:
-    outcome = game_outcome(position)
+def evaluate(position: Position, legal: list[Move]) -> int:
+    outcome = game_outcome(position, legal)
     if outcome:
         winner, reason = outcome
         if winner == "draw":
             return DRAW_SCORE
-        mate_bias = -(MATE_SCORE - len(position.history))
-        return mate_bias if position.white_to_move else -mate_bias
+        return -(MATE_SCORE - len(position.history))
 
     pieces = [piece for row in position.board for piece in row if piece != "." and piece.upper() not in {"K", "P"}]
     endgame = sum(PIECE_VALUES[p.upper()] for p in pieces) <= 2_300
@@ -844,18 +843,18 @@ class SearchContext:
             raise SearchTimeout
 
 
-def quiescence(position: Position, alpha: int, beta: int, context: SearchContext) -> int:
+def quiescence(position: Position, alpha: int, beta: int, context: SearchContext, legal: list[Move]) -> int:
     context.tick()
-    stand_pat = evaluate(position)
+    stand_pat = evaluate(position, legal)
     if stand_pat >= beta:
         return beta
     if stand_pat > alpha:
         alpha = stand_pat
 
-    for move in ordered_moves(position, captures_only=True):
+    for move in ordered_moves(position, [move for move in legal if is_capture(position, move)]):
         apply_move(position, move)
         try:
-            score = -quiescence(position, -beta, -alpha, context)
+            score = -quiescence(position, -beta, -alpha, context, generate_legal_moves(position))
         finally:
             undo_move(position)
         if score >= beta:
@@ -884,7 +883,8 @@ def negamax(position: Position, depth: int, alpha: int, beta: int, context: Sear
     elif entry:
         tt_move = entry.best_move
 
-    outcome = game_outcome(position)
+    legal = generate_legal_moves(position)
+    outcome = game_outcome(position, legal)
     if outcome:
         winner, _ = outcome
         if winner == "draw":
@@ -892,12 +892,11 @@ def negamax(position: Position, depth: int, alpha: int, beta: int, context: Sear
         return -(MATE_SCORE - ply)
 
     if depth == 0:
-        return quiescence(position, alpha, beta, context)
+        return quiescence(position, alpha, beta, context, legal)
 
     best_score = -math.inf
     best_move = None
-    moves = ordered_moves(position, captures_only=False, tt_move=tt_move)
-    for move in moves:
+    for move in ordered_moves(position, legal, tt_move):
         apply_move(position, move)
         try:
             score = -negamax(position, depth - 1, -beta, -alpha, context, ply + 1)
@@ -920,17 +919,23 @@ def negamax(position: Position, depth: int, alpha: int, beta: int, context: Sear
     return best_score
 
 
-def search_best_move(position: Position, difficulty_key: str, rng: random.Random | None = None) -> Move:
+def search_best_move(
+    position: Position,
+    difficulty_key: str,
+    rng: random.Random | None = None,
+    context: SearchContext | None = None,
+) -> Move:
     difficulty = DIFFICULTIES[difficulty_key]
     rng = rng or random.Random()
-    deadline = time.perf_counter() + difficulty.time_limit
-    context = SearchContext(difficulty=difficulty, deadline=deadline, node_limit=difficulty.node_limit)
+    if context is None:
+        deadline = time.perf_counter() + difficulty.time_limit
+        context = SearchContext(difficulty=difficulty, deadline=deadline, node_limit=difficulty.node_limit)
 
-    root_moves = ordered_moves(position)
-    if not root_moves:
+    legal = generate_legal_moves(position)
+    if not legal:
         raise ValueError("no legal moves available")
 
-    best_move = root_moves[0]
+    best_move = ordered_moves(position, legal)[0]
     best_score = -math.inf
     completed_scores: list[tuple[int, Move]] = []
 
@@ -939,7 +944,7 @@ def search_best_move(position: Position, difficulty_key: str, rng: random.Random
             scored: list[tuple[int, Move]] = []
             alpha = -math.inf
             beta = math.inf
-            for move in ordered_moves(position, tt_move=best_move):
+            for move in ordered_moves(position, legal, best_move):
                 apply_move(position, move)
                 try:
                     score = -negamax(position, depth - 1, -beta, -alpha, context, 1)

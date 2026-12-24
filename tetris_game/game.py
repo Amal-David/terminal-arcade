@@ -17,12 +17,20 @@ from .storage import load_high_score, save_high_score
 FPS = 30
 FRAME_TIME = 1.0 / FPS
 MIN_WIDTH = 72
-MIN_HEIGHT = 26
+MIN_HEIGHT = 24
 
 BOARD_W = 10
 BOARD_H = 20
-PREVIEW_W = 6
-PREVIEW_H = 4
+PREVIEW_COUNT = 3
+PREVIEW_STRIDE = 4
+
+LOCK_DELAY_FRAMES = FPS // 2
+MAX_LOCK_RESTARTS = 15
+
+# Terminals report no key release, so a hold is a run of Down presses with short gaps.
+# The gap after the first press is the keyboard's longer delay before repeating.
+FIRST_REPEAT_FRAMES = 20
+REPEAT_FRAMES = 6
 
 MOVE_LEFT_KEYS = {curses.KEY_LEFT, ord("a"), ord("A")}
 MOVE_RIGHT_KEYS = {curses.KEY_RIGHT, ord("d"), ord("D")}
@@ -30,6 +38,7 @@ SOFT_DROP_KEYS = {curses.KEY_DOWN, ord("s"), ord("S")}
 HARD_DROP_KEYS = {ord(" ")}
 ROTATE_CW_KEYS = {curses.KEY_UP, ord("x"), ord("X")}
 ROTATE_CCW_KEYS = {ord("z"), ord("Z")}
+HOLD_KEYS = {ord("c"), ord("C")}
 PAUSE_KEYS = {ord("p"), ord("P")}
 QUIT_KEYS = {ord("q"), ord("Q"), 27}
 START_KEYS = {ord(" "), curses.KEY_ENTER, 10, 13}
@@ -139,6 +148,8 @@ TITLE_ART = [
     "    ╚═╝   ╚══════╝   ╚═╝   ╚═╝  ╚═╝╚═╝╚══════╝",
 ]
 
+CONTROLS = "←→ move  ↓ drop  SPACE hard drop  ↑/Z rotate  C hold  P pause  Q quit"
+
 
 @dataclass
 class Piece:
@@ -154,6 +165,8 @@ class GameState:
     current: Piece | None = None
     next_kind: str = "I"
     bag: list[str] = field(default_factory=list)
+    held_kind: str | None = None
+    hold_used: bool = False
     score: int = 0
     lines: int = 0
     level: int = 1
@@ -163,6 +176,12 @@ class GameState:
     is_paused: bool = False
     running: bool = True
     drop_progress: float = 0.0
+    lock_frames: int = 0
+    lock_restarts: int = 0
+    down_held: bool = False
+    down_blocked: bool = False
+    down_idle_frames: int = 0
+    down_gap_limit: int = FIRST_REPEAT_FRAMES
     frame_count: int = 0
     game_over_timer: int = 0
     high_score_dirty: bool = False
@@ -197,8 +216,8 @@ def can_place(board: list[list[str | None]], piece: Piece) -> bool:
 
 
 def fill_queue(state: GameState, rng: random.Random) -> None:
-    if not state.bag:
-        state.bag = make_bag(rng)
+    while len(state.bag) < PREVIEW_COUNT - 1:
+        state.bag += make_bag(rng)
 
 
 def pop_next_kind(state: GameState, rng: random.Random) -> str:
@@ -208,23 +227,48 @@ def pop_next_kind(state: GameState, rng: random.Random) -> str:
     return kind
 
 
+def next_kinds(state: GameState) -> list[str]:
+    return [state.next_kind] + state.bag[: PREVIEW_COUNT - 1]
+
+
+def enter_piece(state: GameState, kind: str) -> bool:
+    state.current = Piece(kind=kind, rotation=0, x=3, y=-1)
+    state.drop_progress = 0.0
+    state.lock_frames = 0
+    state.lock_restarts = 0
+    state.down_blocked = state.down_held
+    state.is_dead = not can_place(state.board, state.current)
+    return not state.is_dead
+
+
 def spawn_piece(state: GameState, rng: random.Random) -> bool:
     kind = state.next_kind
-    state.current = Piece(kind=kind, rotation=0, x=3, y=-1)
     state.next_kind = pop_next_kind(state, rng)
-    return can_place(state.board, state.current)
+    return enter_piece(state, kind)
+
+
+def hold_piece(state: GameState, rng: random.Random) -> None:
+    if state.current is None or state.hold_used:
+        return
+    swapped_in = state.held_kind
+    state.held_kind = state.current.kind
+    state.hold_used = True
+    if swapped_in is None:
+        spawn_piece(state, rng)
+    else:
+        enter_piece(state, swapped_in)
 
 
 def start_game(state: GameState, rng: random.Random) -> None:
     state.board = empty_board()
     state.bag = []
+    state.held_kind = None
+    state.hold_used = False
     state.score = 0
     state.lines = 0
     state.level = 1
     state.started = True
-    state.is_dead = False
     state.is_paused = False
-    state.drop_progress = 0.0
     state.frame_count = 0
     state.game_over_timer = 0
     state.new_high_score = False
@@ -256,9 +300,15 @@ def try_rotate(state: GameState, direction: int) -> bool:
     old = state.current
     new_rotation = (old.rotation + direction) % 4
     for dx, dy in kick_tests(old.kind, old.rotation, new_rotation):
+        # Kicks that lift the piece spend restarts too, or rotating could keep it airborne forever.
+        if dy < 0 and state.lock_restarts >= MAX_LOCK_RESTARTS:
+            continue
         rotated = Piece(old.kind, new_rotation, old.x + dx, old.y + dy)
         if can_place(state.board, rotated):
             state.current = rotated
+            if dy < 0:
+                state.lock_frames = 0
+                state.lock_restarts += 1
             return True
     return False
 
@@ -295,17 +345,15 @@ def update_high_score(state: GameState) -> None:
 
 def settle_current_piece(state: GameState, rng: random.Random) -> None:
     lock_piece(state)
-    if not spawn_piece(state, rng):
-        state.is_dead = True
-        state.game_over_timer = 0
+    state.hold_used = False
+    spawn_piece(state, rng)
 
 
-def soft_drop(state: GameState, rng: random.Random) -> bool:
+def soft_drop(state: GameState) -> bool:
     if try_move(state, 0, 1):
         state.score += 1
         update_high_score(state)
         return True
-    settle_current_piece(state, rng)
     return False
 
 
@@ -369,21 +417,42 @@ def handle_input(stdscr, state: GameState, rng: random.Random) -> str | None:
     if state.is_paused:
         return None
 
+    down_pressed = any(key in SOFT_DROP_KEYS for key in keys)
+    track_down_key(state, down_pressed)
+
+    if any(key in HOLD_KEYS for key in keys):
+        hold_piece(state, rng)
+        if state.is_dead:
+            return None
+    shifted = False
     if any(key in MOVE_LEFT_KEYS for key in keys):
-        try_move(state, -1, 0)
+        shifted |= try_move(state, -1, 0)
     if any(key in MOVE_RIGHT_KEYS for key in keys):
-        try_move(state, 1, 0)
+        shifted |= try_move(state, 1, 0)
     if any(key in ROTATE_CW_KEYS for key in keys):
-        try_rotate(state, 1)
+        shifted |= try_rotate(state, 1)
     if any(key in ROTATE_CCW_KEYS for key in keys):
-        try_rotate(state, -1)
-    if any(key in SOFT_DROP_KEYS for key in keys):
-        soft_drop(state, rng)
+        shifted |= try_rotate(state, -1)
+    if shifted and state.lock_frames and state.lock_restarts < MAX_LOCK_RESTARTS:
+        state.lock_frames = 0
+        state.lock_restarts += 1
+    if down_pressed and not state.down_blocked:
+        soft_drop(state)
         state.drop_progress = 0.0
     if any(key in HARD_DROP_KEYS for key in keys):
         hard_drop(state, rng)
-        state.drop_progress = 0.0
     return None
+
+
+def track_down_key(state: GameState, pressed: bool) -> None:
+    state.down_idle_frames += 1
+    if state.down_idle_frames > state.down_gap_limit:
+        state.down_held = False
+        state.down_blocked = False
+    if pressed:
+        state.down_gap_limit = REPEAT_FRAMES if state.down_held else FIRST_REPEAT_FRAMES
+        state.down_held = True
+        state.down_idle_frames = 0
 
 
 def update(state: GameState, rng: random.Random) -> None:
@@ -392,11 +461,15 @@ def update(state: GameState, rng: random.Random) -> None:
 
     state.frame_count += 1
     state.drop_progress += gravity_for_level(state.level)
-    while state.drop_progress >= 1.0 and not state.is_dead:
+    while state.drop_progress >= 1.0:
         state.drop_progress -= 1.0
         if not try_move(state, 0, 1):
+            state.drop_progress = 0.0
+
+    if hard_drop_distance(state) == 0:
+        state.lock_frames += 1
+        if state.lock_frames >= LOCK_DELAY_FRAMES:
             settle_current_piece(state, rng)
-            break
 
 
 def init_colors() -> bool:
@@ -418,8 +491,8 @@ def init_colors() -> bool:
 def board_origin(height: int, width: int) -> tuple[int, int]:
     board_pixel_w = BOARD_W * 2 + 2
     board_pixel_h = BOARD_H + 2
-    ox = max(2, (width - board_pixel_w - 20) // 2)
-    oy = max(2, (height - board_pixel_h) // 2)
+    ox = (width - board_pixel_w) // 2
+    oy = (height - board_pixel_h - 1) // 2
     return ox, oy
 
 
@@ -434,13 +507,12 @@ def render_title(stdscr, state: GameState, height: int, width: int, has_color: b
     safe_addstr(stdscr, y + 1, max(0, (width - len(subtitle)) // 2), subtitle, curses.A_DIM)
     hi = f"High Score: {state.high_score}"
     safe_addstr(stdscr, y + 3, max(0, (width - len(hi)) // 2), hi, accent_attr)
-    hint = "One next piece, no hold, standard wall kicks"
+    hint = "Hold, ghost, three next pieces, standard wall kicks"
     safe_addstr(stdscr, y + 5, max(0, (width - len(hint)) // 2), hint, curses.A_DIM)
     start = "Press SPACE or ENTER to play"
     if (state.frame_count // 10) % 2 == 0:
         safe_addstr(stdscr, y + 8, max(0, (width - len(start)) // 2), start, curses.A_BOLD)
-    controls = "←/A left  →/D right  ↓/S drop  SPACE hard drop  X/↑ cw  Z ccw  P pause  Q quit"
-    safe_addstr(stdscr, height - 2, max(0, (width - len(controls)) // 2), controls, curses.A_DIM)
+    safe_addstr(stdscr, height - 2, (width - len(CONTROLS)) // 2, CONTROLS, curses.A_DIM)
 
 
 def render_board(stdscr, state: GameState, height: int, width: int, has_color: bool) -> None:
@@ -454,6 +526,13 @@ def render_board(stdscr, state: GameState, height: int, width: int, has_color: b
         safe_addstr(stdscr, oy + 1 + row, ox + BOARD_W * 2 + 1, "║", border_attr)
     safe_addstr(stdscr, oy + BOARD_H + 1, ox, "╚" + "═" * (BOARD_W * 2) + "╝", border_attr)
 
+    if state.current is not None and not state.is_dead:
+        distance = hard_drop_distance(state)
+        ghost_attr = curses.color_pair(PIECE_COLORS[state.current.kind]) if has_color else 0
+        for x, y in cells_for(state.current):
+            if y + distance >= 0 and board[y + distance][x] is None:
+                safe_addstr(stdscr, oy + 1 + y + distance, ox + 1 + x * 2, "░░", ghost_attr)
+
     for row, line in enumerate(board):
         for col, cell in enumerate(line):
             if cell is None:
@@ -461,15 +540,21 @@ def render_board(stdscr, state: GameState, height: int, width: int, has_color: b
             attr = curses.color_pair(PIECE_COLORS[cell]) | curses.A_BOLD if has_color else curses.A_BOLD
             safe_addstr(stdscr, oy + 1 + row, ox + 1 + col * 2, "██", attr)
 
-    panel_x = ox + BOARD_W * 2 + 5
+    stats_x = ox - 18
+    next_x = ox + BOARD_W * 2 + 5
     header_attr = curses.color_pair(1) | curses.A_BOLD if has_color else curses.A_BOLD
     value_attr = curses.color_pair(4) | curses.A_BOLD if has_color else curses.A_BOLD
-    safe_addstr(stdscr, oy + 1, panel_x, f"Score  {state.score}", header_attr)
-    safe_addstr(stdscr, oy + 3, panel_x, f"Lines  {state.lines}", header_attr)
-    safe_addstr(stdscr, oy + 5, panel_x, f"Level  {state.level}", header_attr)
-    safe_addstr(stdscr, oy + 7, panel_x, f"HI     {state.high_score}", header_attr)
-    safe_addstr(stdscr, oy + 10, panel_x, "Next", value_attr)
-    render_preview(stdscr, state.next_kind, oy + 12, panel_x, has_color)
+    safe_addstr(stdscr, oy + 1, stats_x, "Hold (used)" if state.hold_used else "Hold", value_attr)
+    if state.held_kind is not None:
+        render_preview(stdscr, state.held_kind, oy + 3, stats_x, has_color)
+    safe_addstr(stdscr, oy + 8, stats_x, f"Score  {state.score}", header_attr)
+    safe_addstr(stdscr, oy + 10, stats_x, f"Lines  {state.lines}", header_attr)
+    safe_addstr(stdscr, oy + 12, stats_x, f"Level  {state.level}", header_attr)
+    safe_addstr(stdscr, oy + 14, stats_x, f"HI     {state.high_score}", header_attr)
+    safe_addstr(stdscr, oy + 1, next_x, "Next", value_attr)
+    for index, kind in enumerate(next_kinds(state)):
+        render_preview(stdscr, kind, oy + 3 + index * PREVIEW_STRIDE, next_x, has_color)
+    safe_addstr(stdscr, oy + BOARD_H + 3, (width - len(CONTROLS)) // 2, CONTROLS, curses.A_DIM)
 
 
 def render_preview(stdscr, kind: str, y: int, x: int, has_color: bool) -> None:
@@ -481,14 +566,15 @@ def render_preview(stdscr, kind: str, y: int, x: int, has_color: bool) -> None:
         draw_x = x + (cell_x - min_x) * 2
         draw_y = y + (cell_y - min_y)
         safe_addstr(stdscr, draw_y, draw_x, "██", attr)
-    safe_addstr(stdscr, y + PREVIEW_H + 1, x, PIECE_NAMES[kind], curses.A_DIM)
+    safe_addstr(stdscr, y + 2, x, PIECE_NAMES[kind], curses.A_DIM)
 
 
 def render_overlay(stdscr, title: str, hint: str, has_color: bool) -> None:
     height, width = stdscr.getmaxyx()
+    ox, oy = board_origin(height, width)
     attr = curses.color_pair(2) | curses.A_BOLD if has_color else curses.A_BOLD
-    safe_addstr(stdscr, height // 2 - 1, max(0, (width - len(title)) // 2), title, attr)
-    safe_addstr(stdscr, height // 2 + 1, max(0, (width - len(hint)) // 2), hint, curses.A_DIM)
+    for offset, text, text_attr in ((0, title, attr), (1, "", 0), (2, hint, curses.A_DIM)):
+        safe_addstr(stdscr, oy + BOARD_H // 2 + offset, ox + 1, text.center(BOARD_W * 2), text_attr)
 
 
 def render(stdscr, state: GameState, has_color: bool) -> None:
@@ -507,7 +593,7 @@ def render(stdscr, state: GameState, has_color: bool) -> None:
         if state.is_paused:
             render_overlay(stdscr, "P A U S E D", "Press P to resume", has_color)
         elif state.is_dead:
-            render_overlay(stdscr, "G A M E   O V E R", "Press SPACE or ENTER to retry", has_color)
+            render_overlay(stdscr, "G A M E   O V E R", "Press SPACE to retry", has_color)
 
     stdscr.refresh()
 
