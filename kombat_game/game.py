@@ -1214,8 +1214,11 @@ def _pixel_pose(state: CombatState, fighter: FighterState) -> tuple[str, int]:
     """Return the pose to draw and how far into it the fighter is, in quarters."""
     if fighter.health <= 0:
         return "ko", 4
-    if state.phase in {"round_over", "match_over"} and fighter is _side_pair(state, state.last_winner or "player")[0]:
-        return ("victory", 4) if state.last_winner else ("idle", 0)
+    if state.phase in {"round_over", "match_over"}:
+        if state.last_winner is None:
+            return "idle", 0
+        if fighter is _side_pair(state, state.last_winner)[0]:
+            return "victory", 4
     if fighter.action in ATTACKS:
         elapsed = ATTACKS[fighter.action].frames - fighter.action_timer
         return fighter.action, min(4, elapsed * 2 + 2, fighter.action_timer + 1)

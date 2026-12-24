@@ -10,6 +10,7 @@ import curses
 import json
 import math
 import os
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
@@ -242,7 +243,8 @@ class Frame:
                 row[left:right] = paint
 
     def stamp(self, sprite: Sprite, x: float, y: float) -> None:
-        left, top = round(x), round(y)
+        # round() sends halves to the even side, which makes slow movement stutter.
+        left, top = math.floor(x + 0.5), math.floor(y + 0.5)
         for dy, dx, colors in sprite.runs:
             row, start = top + dy, left + dx
             if not 0 <= row < self.height or start >= self.width:
@@ -269,7 +271,11 @@ class Frame:
         if top is None:
             top = (self.height // 2 - len(lines)) // 2
         left = (self.width - width) // 2
-        self.labels = [label for label in self.labels if not top - 1 <= label[0] <= top + len(lines)]
+        self.labels = [
+            (line, column, text, color, back)
+            for line, column, text, color, back in self.labels
+            if not (top - 1 <= line <= top + len(lines) and column <= left + width and column + display_width(text) >= left)
+        ]
         self.rect(left - 1, top * 2 - 2, width + 2, len(lines) * 2 + 4, accent)
         self.rect(left, top * 2 - 1, width, len(lines) * 2 + 2, INK)
         for index, (text, color) in enumerate(lines):
@@ -302,11 +308,18 @@ class Frame:
                     start = i
 
         # (a, b) and (b, a) share a pair: the second is drawn with the lower half block.
-        needed = {(min(a, b), max(a, b)) for *_, a, b in spans if a != b}
-        needed.update((min(a, b), max(a, b)) for *_, a, b in labels)
+        # Text comes first, then the largest areas, in case the pairs run out.
+        needed: Counter[tuple[int, int]] = Counter()
+        for *_, a, b in labels:
+            needed[min(a, b), max(a, b)] = self.width * self.height
+        for _, _, count, a, b in spans:
+            if a != b:
+                needed[min(a, b), max(a, b)] += count
         solid = {color for pair in needed for color in pair}
-        needed.update((a, a) for *_, a, b in spans if a == b and a not in solid)
-        _allocate(needed)
+        for _, _, count, a, b in spans:
+            if a == b and a not in solid:
+                needed[a, a] += count
+        _allocate([pair for pair, _ in needed.most_common()])
         self._draw(stdscr, spans, labels)
         # Synchronized output: the terminal holds the picture until the frame is
         # complete. Terminals that do not know this mode ignore it.
@@ -351,13 +364,19 @@ def _send(sequence: str) -> None:
         pass
 
 
-def _allocate(needed: set[tuple[int, int]]) -> None:
-    capacity = _LAST_PAIR - _FIRST_PAIR + 1
-    missing = needed - _pairs.keys()
-    if len(_pairs) + len(missing) > capacity:
-        _pairs.clear()
-        missing = needed
-    for pair in list(missing)[: capacity - len(_pairs)]:
+def _allocate(needed: list[tuple[int, int]]) -> None:
+    """Give each pair a number, the most important first.
+
+    Pairs already in use keep their number, since curses repaints every cell
+    whose pair changes. Only pairs this frame does not need are replaced.
+    """
+    wanted = needed[: _LAST_PAIR - _FIRST_PAIR + 1]
+    stale = _pairs.keys() - set(wanted)
+    for pair in wanted:
+        if pair in _pairs:
+            continue
         number = _FIRST_PAIR + len(_pairs)
+        if number > _LAST_PAIR:
+            number = _pairs.pop(stale.pop())
         curses.init_pair(number, *pair)
         _pairs[pair] = number

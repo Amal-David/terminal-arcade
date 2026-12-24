@@ -6,14 +6,14 @@ import math
 import random
 from functools import lru_cache
 
-from terminal_arcade.pixels import BLACK, INK, RGB, WHITE, Art, Frame, Sprite, mix, rgb, xterm
+from terminal_arcade.pixels import BLACK, RGB, WHITE, Art, Frame, Sprite, mix, rgb, xterm
 
 NEBULAE = (("5f005f", "00005f"), ("00005f", "005f5f"), ("5f0000", "5f005f"))
 PLANET_RADIUS = 10
 PLANETS = (("d7875f", "ffaf87"), ("5f87d7", "afd7ff"), ("af5f5f", "ffaf00"))
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=2)
 def player(thrust: int) -> Sprite:
     art = Art(17, 16)
     hull, wing, tip = rgb("d7d7d7"), rgb("0087ff"), rgb("ff5f00")
@@ -26,13 +26,13 @@ def player(thrust: int) -> Sprite:
     art.ellipse(8.5, 6.2, 1.5, 2.3, rgb("00d7ff"))
     art.dot(8, 5, WHITE)
     art.outline()
-    flame = 2 + thrust % 2
+    flame = 2 + thrust
     art.rect(7, 13, 3, flame, rgb("ff8700"))
     art.rect(8, 13, 1, flame - 1, rgb("ffffaf"))
     return art.bake()
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=64)
 def enemy(kind: str, step: int, hurt: bool = False) -> Sprite:
     if kind == "debris":
         art = Art(11, 9)
@@ -138,7 +138,7 @@ def space(columns: int, lines: int, stage: int) -> Frame:
                     clouds[y][x] += (1 - away) * 0.6
     # An ordered dither fades the clouds into black without banding.
     grid = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
-    bright, dim = (xterm(rgb(color)) for color in NEBULAE[stage % 3])
+    bright, dim = (xterm(rgb(color)) for color in NEBULAE[stage])
     for y, row in enumerate(clouds):
         for x, density in enumerate(row):
             threshold = (grid[y % 4][x % 4] + 1) / 17
@@ -147,7 +147,7 @@ def space(columns: int, lines: int, stage: int) -> Frame:
             elif density > threshold:
                 frame.rows[y][x] = dim
     art = Art(columns, frame.height)
-    base, band = (rgb(color) for color in PLANETS[stage % 3])
+    base, band = (rgb(color) for color in PLANETS[stage])
     (cx, cy), radius = planet_center(columns, frame.height), PLANET_RADIUS
     art.ellipse(cx, cy, radius, radius, mix(base, BLACK, 0.5))
     art.ellipse(cx - 1.5, cy - 1.2, radius - 1.8, radius - 1.8, base)

@@ -161,6 +161,7 @@ TITLE_ART = [
     "    ╚═╝   ╚══════╝   ╚═╝   ╚═╝  ╚═╝╚═╝╚══════╝",
 ]
 
+GRAPHICS_HINT = "Tab graphics"
 CONTROLS = "←→ move  ↓ drop  SPACE hard drop  ↑/Z rotate  C hold  P pause  Q quit"
 
 
@@ -527,6 +528,7 @@ def render_title(stdscr, state: GameState, height: int, width: int, has_color: b
     start = "Press SPACE or ENTER to play"
     if (state.frame_count // 10) % 2 == 0:
         safe_addstr(stdscr, y + 8, max(0, (width - len(start)) // 2), start, curses.A_BOLD)
+    safe_addstr(stdscr, height - 3, (width - len(GRAPHICS_HINT)) // 2, GRAPHICS_HINT, curses.A_DIM)
     safe_addstr(stdscr, height - 2, (width - len(CONTROLS)) // 2, CONTROLS, curses.A_DIM)
 
 
@@ -631,7 +633,7 @@ def _title_frame(state: GameState, width: int, height: int) -> pixels.Frame:
     lines += [("", pixels.WHITE), (f"High score {state.high_score}", rgb("ffd700"))]
     lines += [("Press SPACE or ENTER to play" if state.frame_count // 10 % 2 == 0 else "", pixels.WHITE)]
     frame.panel(lines, rgb("8787af"))
-    frame.center(height - 2, "Tab graphics", rgb("a8a8a8"), rgb("121212"))
+    frame.center(height - 2, GRAPHICS_HINT, rgb("a8a8a8"), rgb("121212"))
     frame.center(height - 1, CONTROLS, rgb("a8a8a8"), rgb("121212"))
     return frame
 

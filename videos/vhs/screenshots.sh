@@ -7,6 +7,8 @@ set -euo pipefail
 out=assets/screenshots
 work=$(mktemp -d)
 stage="python3 videos/vhs/lib/stage.py"
+# Staged scenes fill the last line, so wait for it: a busy machine starts them slowly.
+staged='Wait+Screen@40s /uit|retry|SCORE|HI |finisher/'
 session="python3 videos/vhs/lib/claude_session.py"
 
 shot() { # name, columns, rows, command, then VHS lines to run before the picture
@@ -31,15 +33,15 @@ shot() { # name, columns, rows, command, then VHS lines to run before the pictur
 }
 
 arcade_launcher()        { shot "$FUNCNAME" 100 28 "python3 -m terminal_arcade" "Down 2" "Sleep 500ms"; }
-star_blast_gameplay()    { shot "$FUNCNAME" 110 38 "$stage star_blast"; }
-kombat_gameplay()        { shot "$FUNCNAME" 118 38 "$stage kombat"; }
-dino_gameplay()          { shot "$FUNCNAME" 100 28 "$stage dino"; }
+star_blast_gameplay()    { shot "$FUNCNAME" 110 38 "$stage star_blast" "$staged"; }
+kombat_gameplay()        { shot "$FUNCNAME" 118 38 "$stage kombat" "$staged"; }
+dino_gameplay()          { shot "$FUNCNAME" 100 28 "$stage dino" "$staged"; }
 dino_title()             { shot "$FUNCNAME" 100 28 "python3 -m dino_game" "Sleep 500ms"; }
-dino_gameover()          { shot "$FUNCNAME" 100 28 "$stage dino_over"; }
-snake_gameplay()         { shot "$FUNCNAME" 80 24 "$stage snake"; }
+dino_gameover()          { shot "$FUNCNAME" 100 28 "$stage dino_over" "$staged"; }
+snake_gameplay()         { shot "$FUNCNAME" 80 24 "$stage snake" "$staged"; }
 snake_title()            { shot "$FUNCNAME" 80 24 "python3 -m snake_game" "Sleep 500ms"; }
-snake_gameover()         { shot "$FUNCNAME" 80 24 "$stage snake_over"; }
-tetris_gameplay()        { shot "$FUNCNAME" 100 46 "$stage tetris"; }
+snake_gameover()         { shot "$FUNCNAME" 80 24 "$stage snake_over" "$staged"; }
+tetris_gameplay()        { shot "$FUNCNAME" 100 46 "$stage tetris" "$staged"; }
 tetris_title()           { shot "$FUNCNAME" 80 24 "python3 -m tetris_game" "Sleep 500ms"; }
 chess_gameplay()         { shot "$FUNCNAME" 120 48 "python3 -m chess_game" "Enter" "Sleep 500ms" 'Type "e2e4"' "Enter" "Sleep 5s" 'Type "g1f3"' "Enter" "Sleep 5s"; }
 bookshelf_browse()       { shot "$FUNCNAME" 130 32 "python3 -m bookshelf" 'Type "f"' "Down 2" 'Type "f"' "Sleep 500ms"; }

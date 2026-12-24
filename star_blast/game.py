@@ -984,7 +984,7 @@ def render_small_terminal(stdscr, height: int, width: int) -> None:
 
 
 def _space_frame(width: int, height: int, stage: int, travel: int) -> pixels.Frame:
-    frame = art.space(width, height, stage).copy()
+    frame = art.space(width, height, stage % 3).copy()
     planet_x, planet_y = art.planet_center(width, frame.height)
     for x, y, speed, color in art.stars(width, frame.height):
         y = (y + travel * speed // 2) % frame.height
@@ -999,7 +999,7 @@ def _title_frame(state: GameState, width: int, height: int) -> pixels.Frame:
     frame = _space_frame(width, height, 0, travel)
     middle = width // 2
     for index, kind in enumerate(("scout", "zigzag", "carrier", "turret", "debris")):
-        sprite = art.enemy(kind, travel // 6)
+        sprite = art.enemy(kind, travel // 6 % 6)
         frame.stamp(sprite, middle + (index - 2) * 18 - sprite.width // 2, 24 - sprite.height // 2)
     shades = ("ffffaf", "ffff5f", "ffd700", "ffaf00", "ff8700", "ff5f00")
     for row, line in enumerate(TITLE_ART):
@@ -1019,7 +1019,7 @@ def _title_frame(state: GameState, width: int, height: int) -> pixels.Frame:
         shot_y = ship_y - 5 - (travel * 2 + shot * 7) % 14
         if shot_y > line * 2 + 2:
             frame.stamp(art.bolt(True), middle - 1, shot_y)
-    frame.stamp(art.player(travel // 2), middle - 8, ship_y)
+    frame.stamp(art.player(travel // 2 % 2), middle - 8, ship_y)
     frame.center(height - 1, TITLE_CONTROLS, rgb("a8a8a8"), pixels.INK)
     return frame
 
@@ -1044,7 +1044,7 @@ def _game_frame(state: GameState, width: int, height: int) -> pixels.Frame:
         place(art.bolt(True), bullet.x, bullet.y, 1, 1)
     for enemy in state.enemies:
         spec = ENEMY_SPECS[enemy.kind]
-        struck = any(e.kind == "spark" and e.age < 2 and abs(e.x - enemy.x - enemy.width / 2) < 2 for e in state.visual_effects)
+        struck = any(e.kind == "spark" and e.age < 2 and abs(e.x - enemy.x - enemy.width / 2) < 2 and abs(e.y - enemy.y - enemy.height / 2) < 2 for e in state.visual_effects)
         place(art.enemy(enemy.kind, state.frame_count // 5 % 6, struck), enemy.x, enemy.y, spec.width, spec.height)
         if enemy.kind == "carrier":
             full = STAGES[state.stage_index].boss_hp if state.mode == MODE_CAMPAIGN else spec.hp
@@ -1052,7 +1052,7 @@ def _game_frame(state: GameState, width: int, height: int) -> pixels.Frame:
             frame.rect(left + field_w // 4 - 1, top, bar + 2, 3, pixels.INK)
             frame.rect(left + field_w // 4, top + 1, max(1, bar * enemy.hp // full), 1, rgb("ff005f"))
     if state.player_invuln == 0 or state.player_invuln % 4 < 2:
-        place(art.player(state.frame_count // 2), state.player_x, player_row(field_h), PLAYER_WIDTH, PLAYER_HEIGHT + 1)
+        place(art.player(state.frame_count // 2 % 2), state.player_x, player_row(field_h), PLAYER_WIDTH, PLAYER_HEIGHT + 1)
     for bullet in state.enemy_bullets:
         place(art.bolt(False), bullet.x, bullet.y, 1, 1)
     for effect in state.visual_effects:
@@ -1071,7 +1071,7 @@ def _game_frame(state: GameState, width: int, height: int) -> pixels.Frame:
         frame.stamp(art.life(), 20 + index * 7, 0)
     if state.hit_flash_frames > 0:
         frame.center(height - 3, " HULL HIT ", pixels.WHITE, rgb("af0000"))
-    elif state.banner_timer > 0 and state.banner_text:
+    if state.banner_timer > 0 and state.banner_text:
         frame.center(4, f" {state.banner_text} ", rgb("ffd700"), pixels.INK)
     frame.center(height - 1, GAME_CONTROLS, rgb("a8a8a8"), pixels.INK)
     if state.paused:

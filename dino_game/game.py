@@ -81,7 +81,7 @@ TITLE_NUMBER_KEYS = {
     ord("0"): 9,
 }
 
-TITLE_CONTROLS = "SPACE/UP jump  DOWN duck  X roar  P pause  M mute  Tab graphics  Q quit"
+TITLE_CONTROLS = "SPACE jump  DOWN duck  X roar  P pause  M mute  Tab graphics  Q quit"
 
 HERO_STANDING_BOX = (8, 6)
 HERO_DUCK_BOX = (9, 3)
@@ -855,7 +855,8 @@ def _title_frame(state: GameState, audio: AudioManager, width: int, height: int)
     key = selected_dinosaur_key(state)
     scale = 1.0 if height >= 26 else art.RUN_SCALE
     pose = "roar" if state.frame_count // 18 % 5 == 4 else "run"
-    sprite = art.dinosaur(key, pose, state.frame_count % art.RUN_STEPS, scale)
+    step = state.frame_count % art.RUN_STEPS if pose == "run" else 0
+    sprite = art.dinosaur(key, pose, step, scale)
     frame.stamp(sprite, width // 2 - 25 * scale, floor + 1 - art.DINO_GROUND)
 
     frame.center(1, " D I N O   R U N ", rgb("ffd700"), pixels.INK)
@@ -869,7 +870,11 @@ def _title_frame(state: GameState, audio: AudioManager, width: int, height: int)
         frame.text(index % 5 * cell + (cell - len(label)) // 2, height - 4 + index // 5, label, color)
     if state.frame_count // 10 % 2:
         frame.center(height - 2, "Press SPACE or ENTER to run", pixels.WHITE)
-    frame.center(height - 1, audio.notice or TITLE_CONTROLS, rgb("8a8a8a"))
+    if height >= 26:
+        frame.center(4, f" {DINOSAUR_BLURBS[key]} ", pixels.WHITE, pixels.INK)
+    if audio.notice:
+        frame.center(0, f" {audio.notice} ", rgb("bcbcbc"), pixels.INK)
+    frame.center(height - 1, TITLE_CONTROLS, rgb("8a8a8a"))
     return frame
 
 
@@ -909,7 +914,6 @@ def _game_frame(state: GameState, audio: AudioManager, width: int, height: int) 
     if state.is_paused:
         frame.center(height // 2 - 1, " PAUSED   P resume ", pixels.INK, rgb("ffd700"))
     if state.is_dead:
-        state.death_anim_frame += 1
         lines = [("G A M E   O V E R", rgb("ff5f5f")), (f"Score {state.score:05d}   Best {state.high_score:05d}", pixels.WHITE)]
         if state.new_high_score:
             lines.append(("New best!", rgb("ffd700")))

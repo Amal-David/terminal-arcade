@@ -77,6 +77,26 @@ class PixelModeTests(unittest.TestCase):
         self.assertGreaterEqual(min(numbers), 16)
         self.assertLessEqual(max(numbers), 255)
 
+    def test_a_new_scene_does_not_renumber_colours_still_on_screen(self) -> None:
+        pixels.start(True)
+        with patch.object(curses, "init_pair"):
+            pixels._allocate([(16, high) for high in range(17, 250)])
+            kept = pixels._pairs[16, 20]
+            pixels._allocate([(16, 20)] + [(30, high) for high in range(31, 200)])
+        self.assertEqual(pixels._pairs[16, 20], kept)
+        self.assertIn((30, 199), pixels._pairs)
+        self.assertEqual(len(set(pixels._pairs.values())), len(pixels._pairs))
+
+    def test_text_keeps_its_colours_when_a_picture_needs_too_many_pairs(self) -> None:
+        frame = pixels.Frame(80, 24)
+        rng = random.Random(1)
+        frame.rows = [[rng.randrange(16, 256) for _ in range(80)] for _ in range(48)]
+        frame.text(0, 0, "PAUSED", pixels.WHITE, pixels.INK)
+        pixels.start(True)
+        with patch.object(curses, "init_pair"), patch.object(curses, "color_pair", lambda number: number << 8), patch.object(pixels, "_send"):
+            frame.show(MagicMock())
+        self.assertIn(tuple(sorted((pixels.xterm(pixels.WHITE), pixels.xterm(pixels.INK)))), pixels._pairs)
+
 
 class ArtCoverageTests(unittest.TestCase):
     def test_every_dinosaur_and_hazard_has_its_own_art(self) -> None:
@@ -106,9 +126,9 @@ class SmallestWindowTests(unittest.TestCase):
             self.assertEqual(len(row), frame.width)
 
     def test_dino(self) -> None:
-        audio = SimpleNamespace(notice="")
+        audio = SimpleNamespace(notice="Audio unavailable")
         state = dino.GameState()
-        self.check(dino._title_frame(state, audio, 70, 20), "Tab graphics  Q quit")
+        self.check(dino._title_frame(state, audio, 70, 20), dino.TITLE_CONTROLS, "Audio unavailable")
         state.started = state.is_dead = True
         self.check(dino._game_frame(state, audio, 70, 20), "retry")
 
@@ -130,13 +150,13 @@ class SmallestWindowTests(unittest.TestCase):
         self.check(tetris._title_frame(state, tetris.MIN_WIDTH, tetris.MIN_HEIGHT), "Tab graphics", "Press SPACE")
         tetris.start_game(state, random.Random(1))
         state.is_dead = True
-        self.check(tetris._game_frame(state, tetris.MIN_WIDTH, tetris.MIN_HEIGHT), "HOLD", "NEXT", "retry")
+        self.check(tetris._game_frame(state, tetris.MIN_WIDTH, tetris.MIN_HEIGHT), "HOLD", "NEXT", "SCORE", "LEVEL", "retry")
 
     def test_chess(self) -> None:
         state = chess.GameState(stats=normalize_stats({}))
         self.check(chess._title_frame(state, chess.MIN_WIDTH, chess.MIN_HEIGHT), "Tab graphics")
         chess.start_new_game(state)
-        self.check(chess._board_frame(state, chess.MIN_WIDTH, chess.MIN_HEIGHT), "K", "Q")
+        self.check(chess._board_frame(state, chess.MIN_WIDTH, chess.MIN_HEIGHT), "K", "Q", "Turn White", "Move log")
 
     def test_star_blast(self) -> None:
         state = star.GameState()

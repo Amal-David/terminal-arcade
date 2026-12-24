@@ -88,8 +88,8 @@ SNAKE_ART = [
 def compute_grid_size(term_h: int, term_w: int) -> tuple[int, int]:
     """Compute grid dimensions to fill ~80% of the terminal."""
     if pixels.active():
-        # The largest square cell that still leaves a roomy board.
-        for cell in (6, 5, 4, 3, 2):
+        # Larger cells than 4 would shrink the board too far below the classic one.
+        for cell in (4, 3, 2):
             grid_w, grid_h = (term_w - 6) // cell, (term_h * 2 - 10) // cell
             if grid_w >= PIXEL_MIN_GRID[0] and grid_h >= PIXEL_MIN_GRID[1]:
                 break
@@ -290,9 +290,7 @@ def handle_input(stdscr, state: GameState) -> str | None:
         return "quit"
 
     if not state.started:
-        if has_start:
-            state.started = True
-        return None
+        return "restart" if has_start else None
 
     if state.is_dead:
         state.death_anim_frame += 1
@@ -574,7 +572,7 @@ def _title_frame(state: GameState, width: int, height: int) -> pixels.Frame:
 def _game_frame(state: GameState, width: int, height: int) -> pixels.Frame:
     frame = pixels.Frame(width, height, pixels.INK)
     columns, rows = state.grid_w, state.grid_h
-    cell = max(2, min((width - 6) // columns, (height * 2 - 10) // rows))
+    cell = max(2, min(4, (width - 6) // columns, (height * 2 - 10) // rows))
     left = (width - columns * cell) // 2
     top = 5 + max(0, (height * 2 - 9 - rows * cell) // 2)
     _draw_meadow(frame, left, top, cell, columns, rows)
@@ -664,7 +662,7 @@ def main(stdscr) -> None:
                 state.running = False
                 break
             elif action == "restart":
-                # Recompute grid in case terminal was resized
+                # The window or the graphics may have changed since the last grid.
                 height, width = stdscr.getmaxyx()
                 grid_w, grid_h = compute_grid_size(height, width)
                 state = new_game(state.high_score, grid_w, grid_h)

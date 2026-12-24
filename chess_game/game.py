@@ -365,6 +365,23 @@ def draw_compact_square(
         safe_addstr(stdscr, y, x + 1, middle, piece_attr)
 
 
+def hud_text(state: GameState) -> str:
+    side = "White" if state.position.white_to_move else "Black"
+    last_move = state.position.history[-1].move.uci if state.position.history else "--"
+    from_square = square_name(*state.selected_square) if state.selected_square else "--"
+    return (
+        f"CHESS  Turn {side}  Level {DIFFICULTIES[state.difficulty_key].label}  "
+        f"Last {last_move}  Cursor {square_name(state.cursor_row, state.cursor_col)}  From {from_square}"
+    )
+
+
+def state_text(state: GameState) -> str:
+    position = state.position
+    turn = "Engine thinking..." if state.thinking else "Your move" if position.white_to_move else "Engine to move"
+    legal_count = len(generate_legal_moves(position))
+    return f"Legal {legal_count}  Fullmove {position.fullmove_number}  Halfmove {position.halfmove_clock}  {turn}"
+
+
 def controls_text(state: GameState, wide: bool) -> str:
     if state.screen == "gameover":
         return "Enter starts a new game. Esc quits."
@@ -411,8 +428,11 @@ def _board_frame(state: GameState, width: int, height: int) -> pixels.Frame:
     frame = pixels.Frame(width, height, rgb("121212"))
     square_w, square_h = _pixel_square(width, height)
     board_w, board_h = square_w * 8, square_h * 8
-    show_log = width >= board_w + LOG_PANEL_W + 14
-    left = (width - board_w - (LOG_PANEL_W + 6 if show_log else 0)) // 2
+    # The rank labels need 5 columns on the left and the log a gap of 4.
+    room = width - board_w - 9
+    show_log = room >= 20
+    log_w = min(LOG_PANEL_W, room)
+    left = 5 + (room - log_w) // 2 if show_log else (width - board_w) // 2
     top = max(4, (height - board_h // 2 - 4) // 2 * 2)
     frame.rect(left - 2, top - 2, board_w + 4, board_h + 4, rgb("5f3a00"))
     frame.rect(left - 1, top - 1, board_w + 2, board_h + 2, rgb("af875f"))
@@ -462,17 +482,19 @@ def _board_frame(state: GameState, width: int, height: int) -> pixels.Frame:
         frame.text(middle, (top + board_h) // 2 + 1, "ABCDEFGH"[index], label)
         frame.text(left - 4, (top + index * square_h + square_h // 2) // 2, str(8 - index), label)
     if show_log:
-        log_x = left + board_w + 6
-        frame.text(log_x, top // 2, f"{DIFFICULTIES[state.difficulty_key].label} engine", rgb("ffd700"))
-        for offset, entry in enumerate(state.move_log[-18:]):
-            newest = offset == len(state.move_log[-18:]) - 1
-            frame.text(log_x, top // 2 + 2 + offset, entry[:LOG_PANEL_W], pixels.WHITE if newest else rgb("8a8a8a"))
+        log_x = left + board_w + 4
+        frame.text(log_x, top // 2, "Move log", rgb("ffd700"))
+        for offset, entry in enumerate(state.move_log):
+            newest = offset == len(state.move_log) - 1
+            frame.text(log_x, top // 2 + 2 + offset, entry[:log_w], pixels.WHITE if newest else rgb("8a8a8a"))
 
     status = state.result_text if state.screen == "gameover" else state.message
     if state.thinking and state.screen != "gameover":
         status = "Engine is thinking" + "." * (int(time.perf_counter() * 3) % 4)
     trouble = state.screen == "gameover" or "Illegal" in status or "Unknown" in status
     frame.center(0, status, rgb("ff5f5f") if trouble else rgb("ffd700"))
+    frame.center(height - 3, state_text(state), rgb("87d7af"))
+    frame.center(height - 2, hud_text(state), rgb("bcbcbc"))
     controls = controls_text(state, wide=width >= 108)
     frame.center(height - 1, controls, rgb("5fffff") if state.input_buffer else rgb("8a8a8a"))
     return frame
@@ -505,17 +527,9 @@ def render_board(stdscr, state: GameState, has_color: bool) -> None:
     board_y = 4 if large else 3
     file_label_y = board_y - 1
     destinations = legal_destinations_for_selection(state)
-    side = "White" if state.position.white_to_move else "Black"
-    difficulty = DIFFICULTIES[state.difficulty_key]
     last = state.position.history[-1].move if state.position.history else None
-    last_move = last.uci if last else "--"
     last_squares = {(last.from_row, last.from_col), (last.to_row, last.to_col)} if last else set()
-    cursor_square = square_name(state.cursor_row, state.cursor_col)
-    from_square = square_name(*state.selected_square) if state.selected_square else "--"
-    hud = (
-        f"CHESS  Turn {side}  Level {difficulty.label}  "
-        f"Last {last_move}  Cursor {cursor_square}  From {from_square}"
-    )
+    hud = hud_text(state)
     safe_addstr(stdscr, 1, max(1, (width - len(hud)) // 2), hud, accent_attr)
 
     for col, file_name in enumerate("A B C D E F G H".split()):
@@ -574,15 +588,9 @@ def render_board(stdscr, state: GameState, has_color: bool) -> None:
         for offset, entry in enumerate(state.move_log[-18:]):
             safe_addstr(stdscr, board_y + 2 + offset, log_x, entry[:LOG_PANEL_W], curses.A_DIM)
 
-    legal_count = len(generate_legal_moves(state.position))
     bottom_y = board_y + board_h + 2
-    state_line = f"Legal {legal_count}  Fullmove {state.position.fullmove_number}  Halfmove {state.position.halfmove_clock}"
-    if state.thinking:
-        state_line += "  Engine thinking..."
-        state_attr = danger_attr
-    else:
-        state_line += "  Your move" if state.position.white_to_move else "  Engine to move"
-        state_attr = success_attr
+    state_line = state_text(state)
+    state_attr = danger_attr if state.thinking else success_attr
     if state.screen == "gameover":
         state_line, state_attr = state.result_text, danger_attr
     safe_addstr(stdscr, bottom_y, max(1, (width - len(state_line)) // 2), state_line, state_attr)
