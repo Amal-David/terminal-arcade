@@ -5,6 +5,7 @@ from __future__ import annotations
 import curses
 import math
 import random
+import re
 import time
 from dataclasses import dataclass
 from typing import Literal
@@ -685,7 +686,9 @@ def sprite_height(sprite: tuple[str, ...]) -> int:
 
 
 def mirror_sprite(sprite: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(line.translate(MIRROR_TABLE)[::-1] for line in sprite)
+    mirrored = (line.translate(MIRROR_TABLE)[::-1] for line in sprite)
+    # Turn the fighter's name back the right way round.
+    return tuple(re.sub(r"[A-Z]{2,}", lambda name: name[0][::-1], line) for line in mirrored)
 
 
 def fighter_distance(state: CombatState) -> int:

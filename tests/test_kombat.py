@@ -106,6 +106,12 @@ class TerminalKombatRulesTests(unittest.TestCase):
         self.assertIn("==========O", "\n".join(volt.animations["kick"]))
         self.assertNotEqual(volt.animations["punch"], volt.animations["kick"])
 
+    def test_fighter_name_reads_forwards_when_facing_left(self) -> None:
+        for name, spec in zip(("VOLT", "NYX", "KADE"), kombat.build_roster()):
+            for action, sprite in spec.animations.items():
+                with self.subTest(fighter=name, action=action):
+                    self.assertIn(name, "\n".join(kombat.mirror_sprite(sprite)))
+
     def test_new_match_sets_up_best_of_three_round(self) -> None:
         state = kombat.new_match(player_index=2)
 
