@@ -4,6 +4,8 @@ Terminal Kombat is an original large-sprite terminal fighting game for the
 arcade. Pick a fighter, win best-of-three rounds against a CPU opponent, manage
 health and meter, block incoming hits, and spend meter on specials or finishers.
 
+![Volt kicking Nyx](../assets/screenshots/kombat_gameplay.png)
+
 ```bash
 python3 -m kombat_game
 # or, after install:
