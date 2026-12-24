@@ -1,9 +1,10 @@
 # Terminal Arcade
 
-A retro arcade for your terminal — pure Python, zero dependencies, curses-based. Six fully playable games and three ambient companions share one launcher: **Bookshelf**, **Wonder**, and **Polyglot**, with 70 language pairs for learning while you work. Drop-in **Claude Code** and **Codex** hooks can surface a curated book quote, a daily wonder, or a language phrase every Nth tool call — configurable cadence (5 / 10 / 20) so the wisdom lands without breaking your flow.
+A retro arcade for your terminal — pure Python, zero dependencies, curses-based. Six fully playable games and three ambient companions share one launcher: **Bookshelf**, **Wonder**, and **Polyglot**, with 70 language pairs for learning while you work. Drop-in **Claude Code** and **Codex** hooks can surface a curated book quote, a daily wonder, or a language phrase every Nth tool call (Claude Code) or turn (Codex) — configurable cadence (5 / 10 / 20) so the wisdom lands without breaking your flow.
 
 ```bash
-python3 -m bookshelf.skill.cadence 10   # one quote per 10 tool calls
+python3 -m bookshelf.skill.installer install   # same command for wonder and polyglot; asks before writing
+python3 -m bookshelf.skill.cadence 10          # one quote per 10 Claude Code tool calls
 ```
 
 **Topics:** `python` · `terminal` · `curses` · `arcade` · `retro-games` · `games` · `cli` · `claude-code` · `codex` · `bookshelf` · `polyglot` · `language-learning` · `ascii-art` · `chiptune`
@@ -71,7 +72,7 @@ A terminal book discovery app with 983 books across eight genres: fiction, histo
 ![The Bookshelf — Browse](assets/screenshots/bookshelf_browse.png)
 ![The Bookshelf — Detail](assets/screenshots/bookshelf_detail.png)
 
-The ambient hook surfaces a curated quote every Nth tool call — inline in your Claude Code or Codex session:
+The ambient hook surfaces a curated quote inline: every Nth tool call in Claude Code, every Nth turn in Codex. Codex asks you to trust a new hook before it runs:
 
 ![The Bookshelf — Ambient Hook](assets/screenshots/bookshelf_ambient_hook.png)
 
@@ -79,7 +80,7 @@ The ambient hook surfaces a curated quote every Nth tool call — inline in your
 
 ### Wonder
 
-Pick a mood — funny, heartwarming, weird, or inspiring — and pull one fresh fact or story from the internet for the day. Caches the day's pick so re-opens are instant, falls back to a bundled curated set when offline. Doubles as a Claude Code + Codex ambient hook (once daily by default).
+Pick a mood — funny, heartwarming, weird, or inspiring — and pull one fresh fact or story from the internet for the day. Caches the day's pick so re-opens are instant, falls back to a bundled curated set when offline. Doubles as a Claude Code + Codex ambient hook (once daily in each by default).
 
 ```bash
 python3 -m wonder              # or: wonder
@@ -89,14 +90,14 @@ python3 -m wonder              # or: wonder
 
 ### Polyglot
 
-Pick one of 70 language pairs and Polyglot installs a Claude Code + Codex hook that surfaces a phrase from that pair every Nth tool call — at least 250 items per pair (more than 18,000 total). Switching pairs never re-edits `settings.json`; only the active-pair config flips.
+Pick one of 70 language pairs and Polyglot installs a Claude Code + Codex hook that surfaces a phrase from that pair every Nth tool call or turn — at least 250 items per pair (more than 18,000 total). Switching pairs never re-edits the hook entries; only the active-pair config flips.
 
 ![Polyglot — Ambient Hook](assets/screenshots/polyglot_ambient_hook.png)
 
 ```bash
 python3 -m polyglot                          # or: polyglot   — opens the 70-pair cabinet
 python3 -m polyglot.skill.installer status   # see what's installed and which pair is active
-python3 -m polyglot.skill.cadence 10 --both  # one phrase per 10 events on both Claude and Codex
+python3 -m polyglot.skill.cadence 10 --both  # one phrase per 10 tool calls (Claude) and 10 turns (Codex)
 ```
 
 [Read more →](polyglot/README.md)

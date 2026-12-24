@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from terminal_arcade.platform import app_data_dir, atomic_write_json, locked_json_update
+from terminal_arcade.platform import app_data_dir, locked_json_update
 
 APP_DIR_NAME = "polyglot"
 
@@ -38,13 +38,6 @@ def load_hook_state() -> dict:
         return dict(DEFAULT_HOOK_STATE)
 
 
-def save_hook_state(state: dict) -> None:
-    try:
-        atomic_write_json(HOOK_STATE_FILE, state, indent=None)
-    except OSError:
-        pass
-
-
 def update_hook_state(update):
     """Run a hook-state read/modify/write transaction under an exclusive lock."""
     return locked_json_update(HOOK_STATE_FILE, DEFAULT_HOOK_STATE, update, indent=None)
@@ -73,14 +66,3 @@ def get_active_pair_id() -> str | None:
     config = _load_polyglot_config()
     pair_id = config.get("active_pair_id")
     return pair_id if pair_id else None
-
-
-def reset_pair_state() -> None:
-    """Clear the picker history when the active pair changes so variety scoring restarts."""
-    def reset(state: dict) -> None:
-        state["shown_counts"] = {}
-        state["recent_indices"] = []
-        state["last_phrase_idx"] = -1
-        state["total_phrases_shown"] = 0
-
-    update_hook_state(reset)

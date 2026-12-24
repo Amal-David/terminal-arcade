@@ -7,7 +7,7 @@ The picker is non-blocking and never reaches the network. It consults:
 2. The bundled offline fallback set seeded by (date, category) — if no cache
    exists yet, this surfaces a deterministic bundled item.
 
-This keeps PostToolUse / turn-ended hooks predictable and fast (no urllib
+This keeps the PostToolUse / Stop hooks predictable and fast (no urllib
 calls inside Claude or Codex's hook path).
 """
 
@@ -27,7 +27,6 @@ from wonder.fetcher import CATEGORIES, CATEGORY_LABELS, SURPRISE  # noqa: E402
 from wonder.skill.config import get_category_preference  # noqa: E402
 from wonder.storage import load_cache  # noqa: E402
 
-NOTIFY_BODY_MAX = 200
 SYSTEM_MESSAGE_BODY_MAX = 500
 
 
@@ -128,18 +127,3 @@ def format_system_message(story: dict) -> str:
     if footer:
         return f"{header}\n{body}\n— {footer}"
     return f"{header}\n{body}"
-
-
-def format_notification(story: dict) -> tuple[str, str]:
-    """Return (title, body) tuned for a macOS notification."""
-    category = story.get("category", "")
-    label = CATEGORY_LABELS.get(category, category.title() or "Wonder")
-    story_title = (story.get("title") or "").strip()
-
-    if story_title and story_title.lower() not in {"dad joke", "did you know?"}:
-        title = f"✨ {label} — {story_title}"
-    else:
-        title = f"✨ Today's Wonder · {label}"
-
-    body = _truncate((story.get("body") or "").strip(), NOTIFY_BODY_MAX)
-    return title, body

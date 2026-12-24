@@ -1,40 +1,50 @@
 # The Bookshelf
 
-A terminal book discovery and collection manager — 983 curated books across 8 genres, 2,539 quotes with context tags, and an ambient hook that surfaces a relevant quote while you code with Claude Code or Codex.
+A terminal book discovery and collection manager — 983 curated books across 8 genres, 2,539 quotes with context tags, and an ambient hook that surfaces a quote while you code with Claude Code or Codex.
 
 ![Browse](../assets/screenshots/bookshelf_browse.png)
 
-## Ambient Hook — Claude Code
+## Ambient Hook
 
-The flagship feature: a PostToolUse hook that surfaces a contextually relevant quote during your coding sessions. After every few tool calls, a quote appears inline — matched to what you're doing.
+A hook that surfaces a quote inline while you code with Claude Code or Codex. In Claude Code the quote is matched to the tool call it follows.
 
 ![Ambient Quote Hook](../assets/screenshots/bookshelf_ambient_hook.png)
 
-**Requirements:** Python 3.10+, Claude Code. (No install step needed — the hook resolves its own imports; `pip install -e .` is only required for the `bookshelf` terminal command.)
+**Requirements:** Python 3.10+. Run the commands from the clone; `pip install -e .` is only needed for the `bookshelf` terminal command.
 
-Add to `~/.claude/settings.json`:
-
-```json
-{
-  "hooks": {
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 /path/to/terminal-arcade/bookshelf/skill/hook.py",
-            "timeout": 5
-          }
-        ]
-      }
-    ]
-  }
-}
+```bash
+python3 -m bookshelf.skill.installer install                 # both hosts; shows a diff and asks first
+python3 -m bookshelf.skill.installer install --codex-only    # or --claude-only
+python3 -m bookshelf.skill.installer install --print         # print the entries, write nothing
+python3 -m bookshelf.skill.installer status
+python3 -m bookshelf.skill.installer uninstall               # removes only Bookshelf's entries
 ```
 
-Replace `/path/to/terminal-arcade` with the actual clone path. Restart Claude Code — quotes appear every 5 tool calls by default.
+Add `--yes` to skip the confirmation. The installer leaves the rest of each file as it is, keeps a one-time backup beside it (`.bookshelf.bak`), and updates an entry that points at an old clone. If you move the clone, run `install` again: until then the hook does nothing.
 
-> Running Polyglot's hook too? Each cabinet keeps its own independent counter, so with both installed you can occasionally get a quote and a phrase on the same tool call. Raise either cadence if that's too chatty.
+| Host | Event | Fires | Written to |
+|------|-------|-------|------------|
+| Claude Code | `PostToolUse` | every 5th tool call | `~/.claude/settings.json` |
+| Codex | `Stop` | every 5th turn (one finished response) | `~/.codex/hooks.json` (or under `$CODEX_HOME`) |
+
+**Claude Code:** restart it to load the hook.
+
+**Codex:** the next time you start `codex` it says "Hooks need review". Choose *Review hooks* to read the command, or *Trust all and continue*; until you do, Codex skips the hook. `/hooks` opens the same screen later. Codex tracks trust by position in the list, so after an uninstall it can ask about the hooks listed below the removed one again.
+
+Earlier versions used Codex's `notify` setting, which never fired. `install` and `uninstall` remove that line from `config.toml` if it points at our old `codex_notify.py`, and never touch a `notify` of your own.
+
+> Running Polyglot's hook too? Each cabinet keeps its own independent counter, so with both installed you can occasionally get a quote and a phrase at the same time. Raise either cadence if that's too chatty.
+
+### Codex Desktop plugin
+
+The standalone plugin (skill + its own Stop hook) is an alternative for Codex Desktop:
+
+```bash
+codex plugin marketplace add Amal-David/bookshelf
+codex plugin add bookshelf@bookshelf
+```
+
+Restart Codex Desktop after installing. Use the plugin or this hook, not both: while the plugin is enabled in `config.toml`, `install` skips the Codex hook and says so.
 
 ### Cadence
 
@@ -57,16 +67,20 @@ Config file locations:
 ```json
 {
   "quote_cadence": 5,
+  "codex_quote_cadence": 5,
   "context_matching": true
 }
 ```
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `quote_cadence` | 5 | Show a quote every Nth tool call |
-| `context_matching` | true | Match quotes to your coding context |
+| `quote_cadence` | 5 | Claude Code: show a quote every Nth tool call |
+| `codex_quote_cadence` | 5 | Codex: show a quote every Nth turn |
+| `context_matching` | true | Claude Code: match quotes to the tool call |
 
-When context matching is on, the hook reads the tool name, command, and file path to pick a relevant quote:
+Each host has its own counter. The quote history is shared, so a quote seen in one is not repeated in the other until the unseen ones run out.
+
+When context matching is on, the hook looks for keywords in the tool name, the shell command, and the file path inside your project to pick a relevant quote. Codex quotes are not matched: a finished turn carries only the closing message, and ordinary prose hits too many keywords to mean anything.
 
 | Coding context | Quote tags |
 |----------------|------------|
@@ -78,38 +92,9 @@ When context matching is on, the hook reads the tool name, command, and file pat
 
 ### Troubleshooting
 
-**`ModuleNotFoundError: No module named 'bookshelf'`** — the hook normally self-resolves imports; if you moved the clone, update the path in `settings.json`.
+**No quotes appearing** — run `python3 -m bookshelf.skill.installer status`; both hosts should say `installed`. The hook shows a quote every 5th tool call or turn by default, so use a few first. In Codex, check `/hooks`: an untrusted hook is skipped.
 
-**No quotes appearing** — check the path in `settings.json`; the hook shows a quote every 5th call by default, so use a few tools first; verify Python 3.10+.
-
-**Quotes aren't matching context** — ensure `context_matching` is `true` in your config (it is by default).
-
-## Ambient Hook — Codex
-
-For Codex Desktop, install the standalone plugin (skill + Stop hook, quotes surface in the app UI):
-
-```bash
-codex plugin marketplace add Amal-David/bookshelf
-codex plugin add bookshelf@bookshelf
-```
-
-Restart Codex Desktop after installing.
-
-Alternatively, for Codex CLI a `notify` hook delivers a quote every 5 turns:
-
-> Codex's `notify` fires on `turn-ended` (once per assistant response, not per tool call) and does not render stdout in chat. Quotes surface as macOS Notification Center alerts; Linux falls back to stderr in the turn log.
-
-Add to `~/.codex/config.toml`:
-
-```toml
-notify = ["python3", "/path/to/terminal-arcade/bookshelf/skill/codex_notify.py"]
-```
-
-If you already have a `notify` line, Codex only honors one entry — wrap both behind a small dispatcher script. Don't combine the plugin and the `notify` hook, or you'll get doubled quotes.
-
-The Codex hook reads the same config file as the Claude hook (key: `codex_quote_cadence`). The Codex counter is tracked separately so the two hooks don't interfere if you run both.
-
-**No notifications?** — confirm `osascript -e 'display notification "test" with title "test"'` works; Notification Center may need permission for your terminal under System Settings → Notifications. The hook fires every 5 turns by default. To change frequency, adjust `codex_quote_cadence` (counts Codex turns, not tool calls).
+**Quotes aren't matching context** — ensure `context_matching` is `true` in your config (it is by default). Codex quotes are never matched.
 
 ## Run the Library
 
@@ -129,16 +114,16 @@ bookshelf
 | `Up` / `Down` / `j` / `k` | Navigate books |
 | `Enter` / `Right` | Open selected book |
 | `Esc` | Back / Quit (works on every screen) |
-| `Left` / `q` | Back / Quit (browse and detail screens; in Search, `q` types into the query) |
-| `PgUp` / `PgDn` | Page up / down |
+| `q` | Back / Quit (in Search, `q` types into the query) |
+| `PgUp` / `PgDn` | Page up / down (lists and book detail) |
 | `Tab` / `Shift+Tab` | Cycle genre filter or collection tabs |
 | `/` | Search |
 | `c` | Open collection |
 | `r` | Pick a random book |
 | `f` | Toggle favorite |
 | `Left` / `Right` / `n` / `p` | Browse quotes (detail screen) |
-| `m` | Mark as read |
-| `w` | Want to read |
+| `m` | Mark as read, press again to unmark (detail screen) |
+| `w` | Want to read, press again to unmark (detail screen) |
 | `?` | Show help overlay |
 
 ## Screens

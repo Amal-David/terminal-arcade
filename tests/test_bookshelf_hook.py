@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from bookshelf.data.quotes import QUOTES, Quote
-from bookshelf.skill.hook import format_quote_message, select_quote_index
+from bookshelf.skill.quote_picker import format_quote_message, select_quote_index
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 

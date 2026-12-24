@@ -6,7 +6,6 @@ import copy
 import json
 import os
 import sys
-import tempfile
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -37,12 +36,9 @@ def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8") -> None
     """Atomically replace *path* with *text* in the same filesystem."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-    )
-    temporary_path = Path(temporary_name)
+    # Not tempfile: importing it costs every hook call several milliseconds.
+    temporary_path = path.parent / f".{path.name}.{os.urandom(8).hex()}.tmp"
+    descriptor = os.open(temporary_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(descriptor, "w", encoding=encoding) as handle:
             handle.write(text)

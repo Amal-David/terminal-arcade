@@ -81,7 +81,7 @@ def _render(
         (curses.color_pair(2) | curses.A_BOLD) if has_color else curses.A_BOLD,
     )
     subtitle = (
-        "Selecting a pair installs the ambient hook — every Nth tool call surfaces a phrase."
+        "Selecting a pair installs the ambient hook — a phrase appears every few tool calls or turns."
     )
     safe_addstr(
         stdscr,

@@ -1,6 +1,6 @@
 # Polyglot
 
-Pick one of 70 language pairs and Polyglot installs a Claude Code + Codex hook that surfaces a phrase from that pair every Nth tool call — letters, vocab, full sentences with pronunciation, at least 250 items per pair (more than 18,000 total). Switching pairs never re-edits `settings.json`; only the active-pair config flips, so override is instant.
+Pick one of 70 language pairs and Polyglot installs a Claude Code + Codex hook that surfaces a phrase from that pair every Nth tool call (Claude Code) or turn (Codex) — letters, vocab, full sentences with pronunciation, at least 250 items per pair (more than 18,000 total). Switching pairs never re-edits the hook entries; only the active-pair config flips, so override is instant.
 
 ![Polyglot — Ambient Hook](../assets/screenshots/polyglot_ambient_hook.png)
 
@@ -21,7 +21,7 @@ Each pair covers script/alphabet, numbers and time, core vocab (colors, family, 
 
 ## Ambient Hook
 
-The hook entry in `settings.json` always points at `polyglot/skill/hook.py`. On each fire it reads the active pair from polyglot's config, picks a phrase with the same variety algorithm as Bookshelf (deprioritize recently shown, exhaust unseen before repeating), and emits a `systemMessage`:
+The hook entries always point at `polyglot/skill/hook.py`. On each fire it reads the active pair from polyglot's config, picks a phrase with the same variety algorithm as Bookshelf (deprioritize recently shown, exhaust unseen before repeating), and emits a `systemMessage`:
 
 ```
 🌍 hola  [oh-LAH]
@@ -37,63 +37,46 @@ Open polyglot, pick a pair, press `I`. The installer:
 
 1. Shows the current active pair (if any) and which target it's replacing.
 2. Reports whether the Claude and Codex hooks are already installed.
-3. Prints a unified diff of the proposed `~/.claude/settings.json` change.
+3. For each host, prints a unified diff of the proposed change.
 4. Prompts for confirmation (`y/N`) before writing.
-5. Falls back to printing the manual JSON/TOML snippet if the settings file can't be written.
+5. If a settings file is malformed or can't be written, changes nothing and prints the entry to add by hand.
 
-Switch pairs any time by reopening polyglot and picking a different one — no further confirmation needed since the hook entry is already wired.
+Switch pairs any time by reopening polyglot and picking a different one — no further confirmation needed since the hook entries are already wired. Pressing `P` inside a pair prints the entries without changing the active pair.
 
 ### CLI Installer
 
-For headless or scripted setups:
-
 ```bash
-python3 -m polyglot.skill.installer status               # show active pair + hook state
-python3 -m polyglot.skill.installer install --pair en-es # confirm-and-install
-python3 -m polyglot.skill.installer install --print      # print snippets only, no write
-python3 -m polyglot.skill.installer install --yes        # skip confirmation
-python3 -m polyglot.skill.installer set-pair en-ja       # switch pair without re-installing
-python3 -m polyglot.skill.installer uninstall            # remove the Claude hook
+python3 -m polyglot.skill.installer install --pair en-es  # both hosts; shows a diff and asks first
+python3 -m polyglot.skill.installer install --codex-only  # or --claude-only
+python3 -m polyglot.skill.installer install --print       # print the entries, write nothing
+python3 -m polyglot.skill.installer status                # show active pair + hook state
+python3 -m polyglot.skill.installer set-pair en-ja        # switch pair without re-installing
+python3 -m polyglot.skill.installer uninstall             # removes only Polyglot's entries
 ```
 
-### Codex Desktop
+Add `--yes` to skip the confirmation. The installer leaves the rest of each file as it is, keeps a one-time backup beside it (`.polyglot.bak`), and updates an entry that points at an old clone. If you move the clone, run `install` again: until then the hook does nothing.
 
-For Codex Desktop, install the standalone plugin (skill + Stop hook, phrases surface in the app UI):
+| Host | Event | Fires | Written to |
+|------|-------|-------|------------|
+| Claude Code | `PostToolUse` | every 5th tool call | `~/.claude/settings.json` |
+| Codex | `Stop` | every 5th turn (one finished response) | `~/.codex/hooks.json` (or under `$CODEX_HOME`) |
+
+**Claude Code:** restart it to load the hook.
+
+**Codex:** the next time you start `codex` it says "Hooks need review". Choose *Review hooks* to read the command, or *Trust all and continue*; until you do, Codex skips the hook. `/hooks` opens the same screen later. Codex tracks trust by position in the list, so after an uninstall it can ask about the hooks listed below the removed one again.
+
+Earlier versions used Codex's `notify` setting, which never fired. `install` and `uninstall` remove that line from `config.toml` if it points at our old `codex_notify.py`, and never touch a `notify` of your own.
+
+### Codex Desktop plugin
+
+The standalone plugin (skill + its own Stop hook) is an alternative for Codex Desktop:
 
 ```bash
 codex plugin marketplace add Amal-David/polyglot
 codex plugin add polyglot@polyglot
 ```
 
-Restart Codex Desktop after installing. Don't combine the plugin and the `notify` hook below, or you'll get doubled phrases.
-
-### Manual Fallback
-
-If the installer can't write the file, add to `~/.claude/settings.json`:
-
-```json
-{
-  "hooks": {
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 /path/to/terminal-arcade/polyglot/skill/hook.py",
-            "timeout": 5
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-And to `~/.codex/config.toml`:
-
-```toml
-notify = ["python3", "/path/to/terminal-arcade/polyglot/skill/codex_notify.py"]
-```
+Restart Codex Desktop after installing. Use the plugin or this hook, not both: while the plugin is enabled in `config.toml`, `install` skips the Codex hook and says so.
 
 ## Cadence
 
@@ -106,13 +89,11 @@ python3 -m polyglot.skill.cadence 10 --both    # both
 
 ## Troubleshooting
 
-**`ModuleNotFoundError: No module named 'polyglot'`** — run `pip install -e .` from the repo root.
+**No phrases appearing** — `python3 -m polyglot.skill.installer status` should show an active pair and `installed` for the host you use. The hook fires every 5th tool call or turn by default. In Codex, check `/hooks`: an untrusted hook is skipped.
 
-**No phrases appearing** — confirm a pair is active: `python3 -m polyglot.skill.installer status` should show a non-empty `Active pair`. The hook fires every 5 tool calls by default. Verify the hook entry exists in `~/.claude/settings.json`.
+**Want to switch language without re-confirming the hook change** — open polyglot and pick a new pair (the active pair flips silently), or run `python3 -m polyglot.skill.installer set-pair en-ja`.
 
-**Want to switch language without re-confirming the JSON change** — open polyglot and pick a new pair (the active pair flips silently), or run `python3 -m polyglot.skill.installer set-pair en-ja`.
-
-**Running Bookshelf's hook too?** Each cabinet keeps its own independent counter, so with both installed you can occasionally get a phrase and a quote on the same tool call. Raise either cadence if that's too chatty.
+**Running Bookshelf's hook too?** Each cabinet keeps its own independent counter, so with both installed you can occasionally get a phrase and a quote at the same time. Raise either cadence if that's too chatty.
 
 ## License
 
