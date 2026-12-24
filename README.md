@@ -168,12 +168,17 @@ python3 -m polyglot
 
 ## Run
 
+The launcher needs an 80x24 terminal and opens on the last cabinet you played. If a cabinet needs a bigger terminal than you have, its card highlights both sizes.
+
 The module form (`python3 -m ...`) always works after `pip install -e .`. The short script names (`arcade`, `dino-run`, etc.) only work if the user script directory is on your `PATH` — see the install notes above if `command not found`.
 
 ```bash
 # Full arcade launcher (recommended — always works)
 python3 -m terminal_arcade
 # or, if user scripts are on PATH: arcade
+
+# Start one cabinet directly (arcade --help lists the names)
+python3 -m terminal_arcade snake
 
 # Direct shortcuts
 

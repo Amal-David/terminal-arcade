@@ -3,8 +3,7 @@
 
 Runs as a PostToolUse hook in Claude Code and a Stop hook in Codex. Reads the
 active language pair from polyglot's config and picks a phrase from that pair's
-content (alphabet, vocab, sentences). When the active pair changes, the picker
-history resets so variety starts fresh for the new language.
+content (alphabet, vocab, sentences). Progress is kept for each pair.
 
 Install via polyglot's TUI, or with:
 

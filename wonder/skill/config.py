@@ -13,6 +13,7 @@ Cadence values:
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -44,6 +45,17 @@ def _state_path() -> Path:
 def update_hook_state(update):
     """Run a hook-state read/modify/write transaction under an exclusive lock."""
     return locked_json_update(_state_path(), DEFAULT_HOOK_STATE, update, indent=None)
+
+
+def last_shown_story() -> dict | None:
+    """Return the story a hook showed last, if there is a usable one."""
+    try:
+        story = json.loads(_state_path().read_text(encoding="utf-8"))["last_story"]
+        fields = [story[key] for key in ("category", "title", "body", "source", "fetched_at")]
+        fields.append(story["url"] or "")
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return story if all(isinstance(field, str) for field in fields) else None
 
 
 def _normalize_cadence(value, default):

@@ -1,6 +1,11 @@
+import contextlib
 import curses
+import io
+import json
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 import dino_game.game as dino_game
@@ -23,7 +28,7 @@ class ArcadeLauncherTests(unittest.TestCase):
 
         self.assertEqual(["dino", "snake", "tetris", "chess", "star_blast", "terminal_kombat", "bookshelf", "wonder", "polyglot"], [entry.id for entry in entries])
         self.assertEqual(["Dino Run", "Snake", "Tetris", "Chess", "Star Blast", "Terminal Kombat", "Bookshelf", "Wonder", "Polyglot"], [entry.title for entry in entries])
-        self.assertEqual([(70, 20), (50, 20), (72, 26), (108, 48), (96, 34), (118, 38), (80, 24), (80, 24), (96, 28)], [entry.min_size for entry in entries])
+        self.assertEqual([(70, 20), (50, 20), (72, 26), (108, 48), (96, 34), (118, 38), (80, 24), (80, 24), (80, 24)], [entry.min_size for entry in entries])
         self.assertTrue(all(callable(entry.launch) for entry in entries))
 
     def test_move_selection_wraps_in_both_directions(self) -> None:
@@ -66,7 +71,7 @@ class ArcadeLauncherTests(unittest.TestCase):
         self.assertGreater(end, 9)
         self.assertLessEqual(end - start, layout.list_capacity)
 
-    def test_render_scrolls_to_a_tenth_entry(self) -> None:
+    def test_render_scrolls_to_the_last_entry(self) -> None:
         class MinimalScreen:
             def erase(self) -> None:
                 pass
@@ -78,16 +83,16 @@ class ArcadeLauncherTests(unittest.TestCase):
                 pass
 
         entries = build_entries()
-        entries.append(replace(entries[-1], id="extra", title="Extra Cabinet"))
+        entries += [replace(entries[-1], id="extra", title=f"Extra Cabinet {n}") for n in range(6)]
         drawn: list[str] = []
 
         with patch("terminal_arcade.launcher.curses.color_pair", return_value=0), patch(
             "terminal_arcade.launcher.safe_addstr",
             side_effect=lambda _screen, _y, _x, text, _attr=0: drawn.append(text),
         ):
-            launcher.render(MinimalScreen(), entries, selected=9, has_color=False)
+            launcher.render(MinimalScreen(), entries, selected=14, has_color=False)
 
-        self.assertTrue(any("Extra Cabinet" in text for text in drawn))
+        self.assertTrue(any("Extra Cabinet 5" in text for text in drawn))
         self.assertTrue(any("↑ more" in text for text in drawn))
 
     def test_entries_expose_games_and_ambient_information_architecture(self) -> None:
@@ -133,6 +138,124 @@ class ArcadeLauncherTests(unittest.TestCase):
         self.assertEqual(1, sum(y == layout.footer_y for y, _x, _text in screen.calls))
         self.assertEqual(2, sum(y == layout.list_bottom for y, _x, _text in screen.calls))
         self.assertEqual(2, sum(y == layout.detail_bottom for y, _x, _text in screen.calls))
+
+
+    def render_cells(self, selected: int, width: int = 80, height: int = 24):
+        """Render one frame and return its rows, the attribute of each row and any overlaps."""
+        cells: dict[tuple[int, int], str] = {}
+        attrs: dict[int, list[tuple[str, int]]] = {}
+        overlaps: list[str] = []
+
+        class Screen:
+            def erase(self) -> None:
+                pass
+
+            def refresh(self) -> None:
+                pass
+
+            def getmaxyx(self) -> tuple[int, int]:
+                return height, width
+
+            def addstr(self, y: int, x: int, text: str, attr: int = 0) -> None:
+                # Panel titles sit on the border on purpose.
+                on_border = text in (" Cabinets ", " Cabinet Card ")
+                for offset, ch in enumerate(text):
+                    if (y, x + offset) in cells and not on_border:
+                        overlaps.append(text)
+                    cells[y, x + offset] = ch
+                attrs.setdefault(y, []).append((text, attr))
+
+        launcher.render(Screen(), build_entries(), selected=selected, has_color=False)
+        rows = ["".join(cells.get((y, x), " ") for x in range(width)) for y in range(height)]
+        return rows, attrs, overlaps
+
+    def test_every_cabinet_is_reachable_at_80x24_without_overlap(self) -> None:
+        for index, entry in enumerate(build_entries()):
+            with self.subTest(entry=entry.id):
+                rows, _attrs, overlaps = self.render_cells(index)
+                self.assertEqual([], overlaps)
+                self.assertTrue(any(f"▶ [{index + 1}] {entry.title}" in row for row in rows))
+                self.assertTrue(any("Needs terminal:" in row for row in rows))
+
+    def test_size_line_is_highlighted_only_when_the_cabinet_does_not_fit(self) -> None:
+        kombat = [entry.id for entry in build_entries()].index("terminal_kombat")
+
+        def size_line(width: int, height: int) -> tuple[str, int]:
+            _rows, attrs, _overlaps = self.render_cells(kombat, width, height)
+            return next(call for calls in attrs.values() for call in calls if "Needs terminal" in call[0])
+
+        text, attr = size_line(80, 24)
+        self.assertIn("118x38", text)
+        self.assertIn("80x24", text)
+        self.assertTrue(attr & curses.A_REVERSE)
+        text, attr = size_line(200, 50)
+        self.assertNotIn("200x50", text)
+        self.assertFalse(attr & curses.A_REVERSE)
+
+
+class ArcadeCommandTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.launched: list[str] = []
+        entries = [
+            replace(entry, launch=lambda entry_id=entry.id: self.launched.append(entry_id))
+            for entry in build_entries()
+        ]
+        for name, value in (("build_entries", lambda: entries), ("app_data_dir", lambda _name: self.data)):
+            patcher = patch.object(launcher, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_arcade(self, *args: str, choices: tuple = (None,)) -> list[int]:
+        """Run the command and return the row preselected each time the launcher opened."""
+        with patch("sys.argv", ["arcade", *args]), patch.object(
+            launcher, "open_launcher", side_effect=choices
+        ) as opened:
+            launcher.run()
+        return [call.args[1] for call in opened.call_args_list]
+
+    def test_a_named_cabinet_starts_without_the_launcher(self) -> None:
+        names = {
+            "snake": "snake",
+            "snake-game": "snake",
+            "Star-Blast": "star_blast",
+            "star_blast": "star_blast",
+            "kombat": "terminal_kombat",
+            "dino": "dino",
+        }
+        for name, entry_id in names.items():
+            with self.subTest(name=name):
+                self.launched.clear()
+                self.assertEqual([], self.run_arcade(name))
+                self.assertEqual([entry_id], self.launched)
+
+    def test_help_and_unknown_names_list_the_cabinets(self) -> None:
+        for args, code in ((["--help"], 0), (["pong"], 2)):
+            with self.subTest(args=args):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    with self.assertRaises(SystemExit) as exited:
+                        self.run_arcade(*args)
+                self.assertEqual(code, exited.exception.code)
+                for name in ("snake", "star-blast", "terminal-kombat", "polyglot"):
+                    self.assertIn(f"\n  {name} ", out.getvalue())
+        self.assertEqual([], self.launched)
+
+    def test_the_last_cabinet_played_is_preselected_next_time(self) -> None:
+        self.assertEqual([0, 3], self.run_arcade(choices=(3, None)))
+        self.assertEqual([3], self.run_arcade())
+        self.run_arcade("wonder")
+        self.assertEqual([7], self.run_arcade())
+
+    def test_unusable_state_opens_on_the_first_cabinet_and_is_replaced(self) -> None:
+        for content in ("{broken", "[]", "{}", json.dumps({"last_played": "removed"}), json.dumps({"last_played": [1]})):
+            with self.subTest(content=content):
+                (self.data / "state.json").write_text(content)
+                self.assertEqual([0], self.run_arcade())
+                self.run_arcade("snake")
+                self.assertEqual([1], self.run_arcade())
 
 
 class DinoRunTests(unittest.TestCase):

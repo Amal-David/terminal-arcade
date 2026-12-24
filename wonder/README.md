@@ -19,6 +19,8 @@ python3 -m wonder    # or: wonder
 | `F` | View saved wonders |
 | `q` / `Esc` | Quit |
 
+**From your session** — once a hook has shown a story, the app lists it above the moods with its date. `Enter` opens the full story and `s` saves it. The row holds the last story shown when you opened the app.
+
 ## Ambient Hook
 
 The Wonder cabinet doubles as an ambient hook for Claude Code and Codex. Once a day in each (by default) you'll get one fresh fact or story surfaced inline while you work. The hook never touches the network directly — it reads whatever the Wonder app has cached for today, or falls back to a bundled curated pick if nothing's cached yet. Open the cabinet (`python3 -m wonder`) any time to pre-warm the next pick.

@@ -10,7 +10,13 @@ Pick one of 70 language pairs and Polyglot installs a Claude Code + Codex hook t
 python3 -m polyglot    # or: polyglot
 ```
 
-Use arrow keys and page controls to move across the paginated 70-pair grid. Press `Enter` to browse a pair's content by category, or `I` to install that pair as the active hook directly from the grid.
+All 70 pairs are in one scrolling list: the active pair first, then the ones you used recently, then the rest. Press `/` and type a language name or code (`japanese`, `ja`, `en-ja`) to filter; `Esc` clears the filter. `Enter` opens a pair, `I` installs it as the active hook, and `C` changes how often phrases appear. The list keeps your place when you come back to it. Polyglot needs a window of at least 80x24.
+
+Inside a pair, `Tab` switches category and `Enter` shows the selected phrase in full, with its whole pronunciation and note.
+
+### Recall
+
+Press `R` inside a pair for five cards. Each shows the phrase; `Space` reveals the meaning, pronunciation and note, then press `Y` if you knew it or `N` if you did not. Cards come from phrases the hook has already shown you. If there are fewer than five, it says so and offers to fill up with unseen ones. A phrase you missed is next in line to come back in the hook. `Q` stops at any point.
 
 ## Language Pairs
 
@@ -21,7 +27,7 @@ Each pair covers script/alphabet, numbers and time, core vocab (colors, family, 
 
 ## Ambient Hook
 
-The hook entries always point at `polyglot/skill/hook.py`. On each fire it reads the active pair from polyglot's config, picks a phrase with the same variety algorithm as Bookshelf (deprioritize recently shown, exhaust unseen before repeating), and emits a `systemMessage`:
+The hook entries always point at `polyglot/skill/hook.py`. On each fire it reads the active pair from polyglot's config, picks a phrase, and emits a `systemMessage`:
 
 ```
 🌍 hola  [oh-LAH]
@@ -29,7 +35,7 @@ The hook entries always point at `polyglot/skill/hook.py`. On each fire it reads
    [1/264 unique phrases shown]
 ```
 
-Picker state resets automatically when you switch pairs.
+A phrase becomes due again 5 displays after you first see it, then 20, then 60. At most one display in three is a due phrase; the others are phrases you have not seen yet or, once you have seen them all, the ones that have waited longest. More phrases come due than that limit lets through, so while there are unseen phrases only some of them come back on schedule and the rest wait. Progress is kept for each pair, so you can switch away and back without losing it.
 
 ### Installing via the TUI
 

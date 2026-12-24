@@ -10,7 +10,7 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-from wonder import fetcher
+from wonder import app, fetcher
 from wonder.data.fallback import FALLBACKS
 from wonder.screens.category import OPTIONS, CategoryScreen
 from wonder.screens.favorites import FavoritesScreen
@@ -125,6 +125,12 @@ class FetchTests(unittest.TestCase):
                 self.assertEqual(story["origin"], "fallback")
                 self.assertIn(story["body"], [s["body"] for s in FALLBACKS["heartwarming"]])
 
+    def test_round_ups_are_not_picked_as_stories(self) -> None:
+        feed = rss(("What We&#8217;re Reading: Bikes", "links"), ("What We're Reading", "links"), ("One", "first"))
+        for _ in range(8):
+            story, _ = self.fetch("inspiring", feed)
+            self.assertEqual(story["title"], "One")
+
     def test_only_web_links_are_kept(self) -> None:
         story, _ = self.fetch(response=rss(("One", "first"), link="file:///etc/passwd"))
         self.assertIsNone(story["url"])
@@ -182,6 +188,48 @@ class ScreenTests(unittest.TestCase):
         picker.render(screen)
         for option in fetcher.CATEGORIES:
             self.assertIn(f"{fetcher.CATEGORY_LABELS[option]} · ready to fetch", screen.text())
+
+    def test_session_story_sits_above_the_moods_and_keeps_their_number_keys(self) -> None:
+        story = {"category": "funny", "title": "Dad joke", "body": "b", "fetched_at": "2026-12-23"}
+        picker = CategoryScreen({}, favorites_count=2, session_story=story)
+        screen = CellScreen()
+        picker.render(screen)
+        shown = screen.text()
+        self.assertIn("▶ From your session · 2026-12-23 · Dad joke", shown)
+        self.assertLess(shown.index("From your session"), shown.index("[1]"))
+        self.assertIn("Surprise me", shown)
+        self.assertIn("2 saved", shown)
+        self.assertEqual(picker.handle_input(ord("1")), "open")
+        self.assertEqual(picker.selected_category(), "funny")
+
+    def test_session_story_opens_and_saves_from_the_app(self) -> None:
+        story = {
+            "category": "weird", "title": "Did you know?", "body": "Honey never spoils.",
+            "source": "Bundled", "url": None, "fetched_at": "2026-12-23", "origin": "fallback",
+        }
+        keys = iter([10, ord("s"), 27, 27])
+        frames = []
+
+        class AppScreen(CellScreen):
+            def nodelay(self, flag): pass
+            def timeout(self, ms): pass
+            def refresh(self): frames.append(self.text())
+            def getch(self): return next(keys)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("wonder.storage.app_data_dir", return_value=Path(tmp)),
+            patch.object(app, "last_shown_story", return_value=story),
+            patch.object(app, "prepare_screen"),
+            patch.object(app, "init_colors"),
+            patch("urllib.request.urlopen", side_effect=AssertionError("network")),
+        ):
+            app.main(AppScreen())
+            saved = app.load_state()["favorites"]
+        self.assertIn("Honey never spoils.", frames[1])
+        self.assertIn("♡ save", frames[1])
+        self.assertIn("♥ saved", frames[2])
+        self.assertEqual([fav["body"] for fav in saved], ["Honey never spoils."])
 
     def test_favorites_show_the_whole_date(self) -> None:
         story = {"category": "funny", "title": "t", "body": "b", "fetched_at": "2026-12-24"}
