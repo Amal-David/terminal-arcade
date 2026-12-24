@@ -3,6 +3,7 @@ from tempfile import TemporaryDirectory
 import random
 import signal
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from tetris_game.game import (
@@ -17,6 +18,7 @@ from tetris_game.game import (
     hard_drop,
     main,
     make_bag,
+    persist_high_score,
     run,
     soft_drop,
     spawn_piece,
@@ -203,6 +205,17 @@ class TetrisStorageTests(unittest.TestCase):
             self.assertEqual(0, load_high_score(base_dir))
             save_high_score(9000, base_dir)
             self.assertEqual(9000, load_high_score(base_dir))
+
+
+class HighScoreRetryTests(unittest.TestCase):
+    def test_score_is_saved_later_when_the_first_write_fails(self) -> None:
+        state = SimpleNamespace(high_score=42, high_score_dirty=True)
+        with patch("tetris_game.game.save_high_score", side_effect=[OSError, None]) as save:
+            persist_high_score(state)
+            persist_high_score(state)
+            persist_high_score(state)
+        self.assertEqual(save.call_count, 2)
+        self.assertFalse(state.high_score_dirty)
 
 
 if __name__ == "__main__":

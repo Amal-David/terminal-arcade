@@ -518,7 +518,7 @@ def persist_high_score(state: GameState) -> None:
     try:
         save_high_score(state.high_score)
     except OSError:
-        pass
+        return
     state.high_score_dirty = False
 
 
