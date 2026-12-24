@@ -116,6 +116,8 @@ pip install -e .
 bookshelf
 ```
 
+In a window at least 120 columns wide, the shelf shows the selected book beside the list: its genres, your marks, a quote and the summary. Narrower windows, down to 80x24, show the list alone.
+
 ## Controls
 
 | Key | Action |

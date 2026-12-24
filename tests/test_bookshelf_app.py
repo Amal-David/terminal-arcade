@@ -27,21 +27,22 @@ def authored_books(genre) -> list:
 
 
 class ScriptedScreen:
-    """An 80x24 terminal that types *keys* and keeps the frame shown before each one.
+    """A terminal that types *keys* and keeps the frame shown before each one.
 
     A callable in *keys* runs between two key presses, as another window would.
     """
 
-    def __init__(self, keys=()):
+    def __init__(self, keys=(), height=24, width=80):
         self.keys = list(keys)
+        self.height, self.width = height, width
         self.frames = []
         self.erase()
 
     def getmaxyx(self):
-        return 24, 80
+        return self.height, self.width
 
     def erase(self):
-        self.rows = [[" "] * 80 for _ in range(24)]
+        self.rows = [[" "] * self.width for _ in range(self.height)]
 
     def addstr(self, y, x, text, attr=0):
         self.rows[y][x : x + len(text)] = text
@@ -82,9 +83,9 @@ class BookshelfAppTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return patcher.start()
 
-    def play(self, *keys) -> list:
+    def play(self, *keys, height=24, width=80) -> list:
         """Run the app on *keys*, then quit from the shelf; return every frame."""
-        screen = ScriptedScreen([*keys, ord("q")])
+        screen = ScriptedScreen([*keys, ord("q")], height, width)
         app.main(screen)
         self.assertEqual(screen.keys, [], "the app quit before the script ended")
         return screen.frames
@@ -176,6 +177,37 @@ class BookshelfAppTests(unittest.TestCase):
             count = 983 if genre == "all" else len({b["title"] for b in authored_books(genre)})
             self.assertIn(f" {genre.title()} ", frame[5])
             self.assertIn(f"({count} books)", frame[5])
+
+    def test_wide_window_previews_the_selected_book(self) -> None:
+        first, second = load_all_books()[:2]
+        frames = self.play(curses.KEY_DOWN, ord("f"), height=60, width=120)
+        for frame, book in zip(frames, (first, second)):
+            pane = [row[54:] for row in frame]
+            self.assertIn(book.title, pane[3])
+            words = " ".join(" ".join(row.strip("│ ") for row in pane).split())
+            self.assertIn(" ".join(book.summary.split()), words)
+        self.assertNotIn("♥ Favorite", frames[1][5])
+        self.assertIn("♥ Favorite", frames[2][5])
+        self.assertEqual(self.saved()["favorites"], [second.title])
+
+    def test_wide_preview_shows_every_genre_and_mark_in_full(self) -> None:
+        books = load_all_books()
+        most_genres = max(books, key=lambda b: sum(len(g) + 5 for g in b.genres))
+        self.write_state(favorites=[most_genres.title], want_to_read=[most_genres.title])
+        moves = [curses.KEY_DOWN] * books.index(most_genres)
+        frame = self.play(*moves, width=120)[-1]
+        heading = "\n".join(row[54:] for row in frame[5:7])
+        for label in (*(g.title() for g in most_genres.genres), "♥ Favorite", "+ Want to read"):
+            self.assertIn(label, heading)
+
+    def test_wide_preview_says_when_the_summary_is_cut(self) -> None:
+        frame = self.play(height=24, width=120)[0]
+        self.assertIn("Enter opens the full page", frame[STATUS_ROW - 1])
+
+    def test_narrower_windows_keep_the_single_list(self) -> None:
+        frame = self.play(height=24, width=119)[0]
+        self.assertIn("(983 books)", frame[5])
+        self.assertNotIn("│", "".join(frame))
 
     def test_changes_from_another_window_survive(self) -> None:
         mine = load_all_books()[0].title
