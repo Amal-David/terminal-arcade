@@ -28,13 +28,15 @@ chess-game
 | `undo` | Undo the last full turn |
 | `new` | Start over |
 | `resign` | Concede |
+| `Tab` | Switch between pixel and classic graphics |
 | `q` / `Esc` | Quit (`q` only while no move is typed) |
 
 ## Board sizes
 
-- 108x48 and larger shows the pixel-art board.
-- 80x24 and larger shows a compact board, and resizing switches between them mid-game.
-- On the compact board White is upper-case on a solid tile and Black is lower-case. `[ ]` marks the cursor, `< >` the selected piece, `◆` a legal destination and `▁` the last move.
+- 104x47 and larger shows large pixel-art pieces, and 88x39 and larger shows smaller ones.
+- 80x24 and larger shows a compact board with chess symbols and letters. Resizing switches between them mid-game.
+- Orange edges mark the cursor, blue the selected piece, green a legal destination and yellow the last move.
+- The classic look (`Tab`) needs 108x48 for its large board. On its compact board White is upper-case on a solid tile and Black is lower-case. `[ ]` marks the cursor, `< >` the selected piece, `◆` a legal destination and `▁` the last move.
 
 ## Notes
 

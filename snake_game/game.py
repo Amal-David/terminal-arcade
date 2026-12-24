@@ -8,7 +8,10 @@ import signal
 import sys
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 
+from terminal_arcade import pixels
+from terminal_arcade.pixels import rgb
 from terminal_arcade.ui import prepare_screen, safe_addstr
 
 from .storage import load_high_score, save_high_score
@@ -36,6 +39,9 @@ BONUS_LIFETIME = 120  # frames (~6 seconds)
 SCORE_FLASH_FRAMES = 8
 
 MAX_QUEUED_TURNS = 2
+
+PIXEL_MIN_GRID = (22, 12)
+TITLE_CONTROLS = "Arrows/WASD move  P pause  Tab graphics  Q quit"
 
 MIN_WIDTH = 50
 MIN_HEIGHT = 20
@@ -81,6 +87,14 @@ SNAKE_ART = [
 
 def compute_grid_size(term_h: int, term_w: int) -> tuple[int, int]:
     """Compute grid dimensions to fill ~80% of the terminal."""
+    if pixels.active():
+        # Larger cells than 4 would shrink the board too far below the classic one.
+        for cell in (4, 3, 2):
+            grid_w, grid_h = (term_w - 6) // cell, (term_h * 2 - 10) // cell
+            if grid_w >= PIXEL_MIN_GRID[0] and grid_h >= PIXEL_MIN_GRID[1]:
+                break
+        return max(15, grid_w), max(10, grid_h)
+
     # Reserve 3 rows for HUD (top) and 1 for bottom margin
     available_h = term_h - 4
     # Reserve 2 cols for border chars
@@ -261,6 +275,8 @@ def handle_input(stdscr, state: GameState) -> str | None:
             has_start = True
         elif key in (ord("p"), ord("P")):
             has_pause = True
+        elif key == pixels.TOGGLE_KEY:
+            pixels.toggle()
         elif key in (curses.KEY_UP, ord("w"), ord("W")):
             new_dirs.append(UP)
         elif key in (curses.KEY_DOWN, ord("s"), ord("S")):
@@ -274,9 +290,7 @@ def handle_input(stdscr, state: GameState) -> str | None:
         return "quit"
 
     if not state.started:
-        if has_start:
-            state.started = True
-        return None
+        return "restart" if has_start else None
 
     if state.is_dead:
         state.death_anim_frame += 1
@@ -349,7 +363,7 @@ def render_title(stdscr, state: GameState, height: int, width: int, has_color: b
     if (state.frame_count // 10) % 2:
         safe_addstr(stdscr, y, max(0, (width - len(start)) // 2), start, curses.A_BOLD)
 
-    controls = "Arrow keys / WASD move   P pause   Q quit"
+    controls = TITLE_CONTROLS
     safe_addstr(stdscr, height - 2, max(0, (width - len(controls)) // 2), controls, dim_attr)
 
 
@@ -452,6 +466,138 @@ def render_game_over(stdscr, state: GameState, height: int, width: int, has_colo
         safe_addstr(stdscr, cy + 6, max(0, (width - len(restart)) // 2), restart, curses.A_DIM)
 
 
+def _draw_meadow(frame: pixels.Frame, left: int, top: int, cell: int, columns: int, rows: int) -> None:
+    grass = (rgb("87d75f"), rgb("afd75f"))
+    frame.rect(left - 2, top - 2, columns * cell + 4, rows * cell + 4, rgb("5f3a00"))
+    frame.rect(left - 1, top - 1, columns * cell + 2, rows * cell + 2, rgb("af5f00"))
+    for row in range(rows):
+        for column in range(columns):
+            frame.rect(left + column * cell, top + row * cell, cell, cell, grass[(row + column) % 2])
+
+
+def _draw_snake(frame: pixels.Frame, left: int, top: int, cell: int, snake, direction, dead: bool, flick: bool) -> None:
+    body, dark, spot = rgb("0087ff"), rgb("005faf"), rgb("ffd700")
+    if dead:
+        body, dark, spot = rgb("a8a8a8"), rgb("626262"), rgb("d0d0d0")
+    for index in range(len(snake) - 1, -1, -1):
+        x, y = snake[index]
+        px, py = left + x * cell, top + y * cell
+        joined = {
+            (other[0] - x, other[1] - y)
+            for other in snake[max(0, index - 1) : index + 2]
+        }
+        frame.rect(px, py, cell, cell, dark)
+        # Leave a dark rim on every side that has no neighbouring segment.
+        x0, y0 = 0 if LEFT in joined else 1, 0 if UP in joined else 1
+        x1, y1 = cell if RIGHT in joined else cell - 1, cell if DOWN in joined else cell - 1
+        frame.rect(px + x0, py + y0, x1 - x0, y1 - y0, body)
+        if index % 2 and cell > 2:
+            middle = (cell - 1) // 2
+            frame.rect(px + middle, py + middle, 2 - cell % 2, 2 - cell % 2, spot)
+
+    x, y = snake[0]
+    px, py = left + x * cell, top + y * cell
+    dx, dy = direction
+    frame.rect(px, py, cell, cell, rgb("bcbcbc") if dead else rgb("00afff"))
+    # The eyes sit side by side, across the direction of travel.
+    ahead = cell // 2 if cell > 2 else 0
+    for side in (0, cell - 1):
+        eye_x = px + (side if dx == 0 else ahead)
+        eye_y = py + (side if dy == 0 else ahead)
+        frame.rect(eye_x, eye_y, 1, 1, pixels.INK if dead else pixels.WHITE)
+        if cell > 3 and not dead:
+            frame.rect(eye_x + dx, eye_y + dy, 1, 1, pixels.INK)
+    if flick and not dead:
+        tip_x = px + (cell if dx > 0 else -1 if dx < 0 else cell // 2)
+        tip_y = py + (cell if dy > 0 else -1 if dy < 0 else cell // 2)
+        frame.rect(tip_x, tip_y, 1, 1, rgb("ff0000"))
+        if cell > 3:
+            frame.rect(tip_x + dx, tip_y + dy, 1, 1, rgb("ff0000"))
+
+
+SMALL_APPLES = {
+    3: ("  g  ", " ### ", "#+###", "#####", " ### "),
+    4: ("   g  ", " #### ", "#+####", "######", "######", " #### "),
+}
+
+
+@lru_cache(maxsize=16)
+def _treat(kind: str, cell: int) -> pixels.Sprite:
+    size = cell + 2
+    middle = size / 2
+    treat = pixels.Art(size, size)
+    if kind == "apple" and cell in SMALL_APPLES:
+        colors = {"#": rgb("d70000"), "+": rgb("ffafaf"), "g": rgb("008700")}
+        treat.pattern(0, 0, SMALL_APPLES[cell], colors)
+    elif kind == "apple":
+        treat.ellipse(middle, middle + 0.3, cell / 2 + 0.2, cell / 2, rgb("d70000"))
+        treat.dot(middle, 0, rgb("5f3a00"))
+        treat.dot(middle + 1, 0, rgb("008700"))
+        treat.dot(middle - cell / 4 - 0.4, middle - cell / 4, rgb("ffafaf"))
+    else:
+        reach = cell / 2 + 0.8
+        treat.polygon([(middle, middle - reach), (middle + reach, middle), (middle, middle + reach), (middle - reach, middle)], rgb("ff8700"))
+        treat.ellipse(middle, middle, cell / 4 + 0.3, cell / 4 + 0.3, rgb("ffff87"))
+    return treat.bake()
+
+
+def _title_frame(state: GameState, width: int, height: int) -> pixels.Frame:
+    frame = pixels.Frame(width, height, pixels.INK)
+    cell = 4
+    columns, rows = (width - 4) // cell, (height * 2 - 4) // cell
+    left, top = (width - columns * cell) // 2, (height * 2 - rows * cell) // 2
+    _draw_meadow(frame, left, top, cell, columns, rows)
+    # A demo snake laps the edge of the meadow.
+    loop = [(x, 0) for x in range(columns)] + [(columns - 1, y) for y in range(1, rows)]
+    loop += [(x, rows - 1) for x in range(columns - 2, -1, -1)] + [(0, y) for y in range(rows - 2, 0, -1)]
+    at = state.frame_count // 2
+    snake = [loop[(at - i) % len(loop)] for i in range(14)]
+    direction = snake[0][0] - snake[1][0], snake[0][1] - snake[1][1]
+    _draw_snake(frame, left, top, cell, snake, direction, False, at % 6 < 2)
+    apple = loop[(at // len(loop) * len(loop) + len(loop) - 1) % len(loop)]
+    frame.stamp(_treat("apple", cell), left + apple[0] * cell - 1, top + apple[1] * cell - 1)
+
+    lines = [(line.strip(), rgb("5fff5f")) for line in TITLE_ART]
+    widest = max(len(line) for line, _ in lines)
+    lines = [(line.ljust(widest), color) for line, color in lines]
+    if width < widest + 8:
+        lines = [("S N A K E", rgb("5fff5f"))]
+    lines += [("", pixels.WHITE), (f"Best {state.high_score}", rgb("ffd700"))]
+    lines += [("Press SPACE or ENTER to play" if state.frame_count // 10 % 2 else "", pixels.WHITE)]
+    frame.panel(lines, rgb("5fd700"))
+    frame.center(height - 1, TITLE_CONTROLS, rgb("a8a8a8"), pixels.INK)
+    return frame
+
+
+def _game_frame(state: GameState, width: int, height: int) -> pixels.Frame:
+    frame = pixels.Frame(width, height, pixels.INK)
+    columns, rows = state.grid_w, state.grid_h
+    cell = max(2, min(4, (width - 6) // columns, (height * 2 - 10) // rows))
+    left = (width - columns * cell) // 2
+    top = 5 + max(0, (height * 2 - 9 - rows * cell) // 2)
+    _draw_meadow(frame, left, top, cell, columns, rows)
+    frame.stamp(_treat("apple", cell), left + state.food[0] * cell - 1, top + state.food[1] * cell - 1)
+    if state.bonus_food and (state.bonus_timer > 30 or state.frame_count % 4 < 3):
+        frame.stamp(_treat("bonus", cell), left + state.bonus_food[0] * cell - 1, top + state.bonus_food[1] * cell - 1)
+    if state.snake:
+        _draw_snake(frame, left, top, cell, state.snake, state.direction, state.is_dead, state.frame_count % 24 < 5)
+
+    line = max(0, top // 2 - 2)
+    flash = state.score_flash_timer % 2 == 1
+    frame.text(left, line, f"SCORE {state.score}", pixels.WHITE if flash else rgb("ffd700"))
+    frame.center(line, f"LENGTH {len(state.snake)}", rgb("bcbcbc"))
+    right = f"BEST {state.high_score}  SPEED {state.speed:.0f}"
+    frame.text(left + columns * cell - len(right), line, right, rgb("8a8a8a"))
+    if state.is_paused:
+        frame.panel([("P A U S E D", rgb("ffd700")), ("Press P to resume", rgb("bcbcbc"))])
+    elif state.is_dead:
+        lines = [("G A M E   O V E R", rgb("ff5f5f")), (f"Score {state.score}   Best {state.high_score}", pixels.WHITE)]
+        if state.new_high_score:
+            lines.append(("New best!", rgb("ffd700")))
+        frame.panel([*lines, ("Press SPACE or ENTER to retry", rgb("bcbcbc"))])
+    return frame
+
+
 def render(stdscr, state: GameState, has_color: bool) -> None:
     stdscr.erase()
     height, width = stdscr.getmaxyx()
@@ -460,6 +606,10 @@ def render(stdscr, state: GameState, has_color: bool) -> None:
         msg = f"Terminal too small ({width}x{height}). Need {MIN_WIDTH}x{MIN_HEIGHT}."
         safe_addstr(stdscr, height // 2, max(0, (width - len(msg)) // 2), msg, curses.A_BOLD)
         stdscr.refresh()
+        return
+    if pixels.active():
+        draw = _game_frame if state.started else _title_frame
+        draw(state, width, height).show(stdscr)
         return
 
     if not state.started:
@@ -491,6 +641,7 @@ def main(stdscr) -> None:
     stdscr.nodelay(True)
     stdscr.timeout(0)
     has_color = init_colors()
+    pixels.start(has_color)
 
     high_score = load_high_score()
     height, width = stdscr.getmaxyx()
@@ -511,7 +662,7 @@ def main(stdscr) -> None:
                 state.running = False
                 break
             elif action == "restart":
-                # Recompute grid in case terminal was resized
+                # The window or the graphics may have changed since the last grid.
                 height, width = stdscr.getmaxyx()
                 grid_w, grid_h = compute_grid_size(height, width)
                 state = new_game(state.high_score, grid_w, grid_h)

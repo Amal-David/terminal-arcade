@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import curses
+import math
 import random
 import time
 from dataclasses import dataclass, field
 
+from terminal_arcade import pixels
+from terminal_arcade.pixels import rgb
 from terminal_arcade.ui import prepare_screen, safe_addstr
 
+from . import art
 from .audio import AudioManager
 from .storage import load_scores, save_scores
 
@@ -59,6 +63,10 @@ MODE_LABELS = {
     MODE_CAMPAIGN: "Campaign",
     MODE_ENDLESS: "Endless",
 }
+
+TITLE_CONTROLS = "A/D or ←/→ change mode   SPACE or ENTER launch   Tab graphics   Q or Esc quit"
+GAME_CONTROLS = "A/D or ←/→ move   SPACE fire   F autofire   P pause   Q quit"
+SHAKE_OFFSETS = ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1), (-1, 1), (1, -1))
 
 TITLE_ART = [
     "  ███████╗████████╗ █████╗ ██████╗     ██████╗ ██╗      █████╗ ███████╗████████╗",
@@ -762,6 +770,8 @@ def handle_input(
 
     if any(key in QUIT_KEYS for key in keys):
         return "quit"
+    if pixels.TOGGLE_KEY in keys:
+        pixels.toggle()
 
     if state.screen == "title":
         for key in keys:
@@ -861,7 +871,7 @@ def render_title(stdscr, state: GameState, height: int, width: int, has_color: b
     gameplay_hint = "In game: A/D or ←/→ move   SPACE fire   F autofire on/off   P pause"
     safe_addstr(stdscr, y, max(0, (width - len(gameplay_hint)) // 2), gameplay_hint, dim_attr)
 
-    controls = "A/D or ←/→ change mode   SPACE or ENTER launch   Q or Esc quit"
+    controls = TITLE_CONTROLS
     safe_addstr(stdscr, height - 2, max(0, (width - len(controls)) // 2), controls, dim_attr)
 
 
@@ -869,8 +879,7 @@ def render_playfield(stdscr, state: GameState, has_color: bool) -> None:
     height, width = stdscr.getmaxyx()
     ox, oy, field_w, field_h = compute_playfield(height, width)
     if state.screen_shake_frames > 0:
-        shake_offsets = ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1), (-1, 1), (1, -1))
-        dx, dy = shake_offsets[state.screen_shake_frames % len(shake_offsets)]
+        dx, dy = SHAKE_OFFSETS[state.screen_shake_frames % len(SHAKE_OFFSETS)]
         ox = max(1, min(width - field_w - 3, ox + dx))
         oy = max(2, min(height - field_h - 3, oy + dy))
 
@@ -974,11 +983,114 @@ def render_small_terminal(stdscr, height: int, width: int) -> None:
     stdscr.refresh()
 
 
+def _space_frame(width: int, height: int, stage: int, travel: int) -> pixels.Frame:
+    frame = art.space(width, height, stage % 3).copy()
+    planet_x, planet_y = art.planet_center(width, frame.height)
+    for x, y, speed, color in art.stars(width, frame.height):
+        y = (y + travel * speed // 2) % frame.height
+        if math.hypot(x - planet_x, y - planet_y) > art.PLANET_RADIUS + 1:
+            frame.rows[y][x] = color
+    return frame
+
+
+def _title_frame(state: GameState, width: int, height: int) -> pixels.Frame:
+    # The title does not advance the game's own frame counter.
+    travel = int(time.monotonic() * FPS)
+    frame = _space_frame(width, height, 0, travel)
+    middle = width // 2
+    for index, kind in enumerate(("scout", "zigzag", "carrier", "turret", "debris")):
+        sprite = art.enemy(kind, travel // 6 % 6)
+        frame.stamp(sprite, middle + (index - 2) * 18 - sprite.width // 2, 24 - sprite.height // 2)
+    shades = ("ffffaf", "ffff5f", "ffd700", "ffaf00", "ff8700", "ff5f00")
+    for row, line in enumerate(TITLE_ART):
+        frame.center(1 + row, line, rgb(shades[row]))
+    line = 17
+    for mode, label in (
+        (MODE_CAMPAIGN, f" 1  Campaign   Best {state.campaign_high_score} "),
+        (MODE_ENDLESS, f" 2  Endless    Best {state.endless_high_score} "),
+    ):
+        chosen = state.selected_mode == mode
+        frame.center(line, label, pixels.INK if chosen else pixels.WHITE, rgb("ffd700") if chosen else pixels.INK)
+        line += 2
+    blurb = "Three stages, each with a carrier boss" if state.selected_mode == MODE_CAMPAIGN else "Survive waves that keep getting faster"
+    frame.center(line, blurb, rgb("bcbcbc"))
+    ship_y = (height - 10) * 2
+    for shot in range(2):
+        shot_y = ship_y - 5 - (travel * 2 + shot * 7) % 14
+        if shot_y > line * 2 + 2:
+            frame.stamp(art.bolt(True), middle - 1, shot_y)
+    frame.stamp(art.player(travel // 2 % 2), middle - 8, ship_y)
+    frame.center(height - 1, TITLE_CONTROLS, rgb("a8a8a8"), pixels.INK)
+    return frame
+
+
+def _game_frame(state: GameState, width: int, height: int) -> pixels.Frame:
+    ox, oy, field_w, field_h = compute_playfield(height, width)
+    stage = state.stage_index if state.mode == MODE_CAMPAIGN else state.endless_wave
+    frame = _space_frame(width, height, stage, state.frame_count)
+    dx, dy = SHAKE_OFFSETS[state.screen_shake_frames % len(SHAKE_OFFSETS)]
+    left, top = ox + 1 + dx, (oy + 1) * 2 + dy
+
+    # Art is centred on the area the game tests for hits.
+    def place(sprite: pixels.Sprite, x: float, y: float, box_w: int, box_h: int) -> None:
+        frame.stamp(sprite, left + round(x) + (box_w - sprite.width) / 2, top + round(y * 2) + (box_h * 2 - sprite.height) / 2)
+
+    edge = rgb("ff0000") if state.hit_flash_frames > 0 else rgb("5f5faf")
+    for x in (left - 2, left + field_w + 1):
+        for y in range(top + state.frame_count % 4 - 4, top + field_h * 2, 4):
+            frame.rect(x, max(top, y), 1, 2, edge)
+
+    for bullet in state.bullets:
+        place(art.bolt(True), bullet.x, bullet.y, 1, 1)
+    for enemy in state.enemies:
+        spec = ENEMY_SPECS[enemy.kind]
+        struck = any(e.kind == "spark" and e.age < 2 and abs(e.x - enemy.x - enemy.width / 2) < 2 and abs(e.y - enemy.y - enemy.height / 2) < 2 for e in state.visual_effects)
+        place(art.enemy(enemy.kind, state.frame_count // 5 % 6, struck), enemy.x, enemy.y, spec.width, spec.height)
+        if enemy.kind == "carrier":
+            full = STAGES[state.stage_index].boss_hp if state.mode == MODE_CAMPAIGN else spec.hp
+            bar = field_w // 2
+            frame.rect(left + field_w // 4 - 1, top, bar + 2, 3, pixels.INK)
+            frame.rect(left + field_w // 4, top + 1, max(1, bar * enemy.hp // full), 1, rgb("ff005f"))
+    if state.player_invuln == 0 or state.player_invuln % 4 < 2:
+        place(art.player(state.frame_count // 2 % 2), state.player_x, player_row(field_h), PLAYER_WIDTH, PLAYER_HEIGHT + 1)
+    for bullet in state.enemy_bullets:
+        place(art.bolt(False), bullet.x, bullet.y, 1, 1)
+    for effect in state.visual_effects:
+        sprite = art.blast(effect.kind, min(5, effect.age * 6 // max(1, effect.duration)))
+        frame.stamp(sprite, left + effect.x - sprite.width / 2, top + effect.y * 2 - sprite.height / 2)
+
+    frame.rect(0, 0, width, 4, pixels.INK)
+    best = state.campaign_high_score if state.mode == MODE_CAMPAIGN else state.endless_high_score
+    phase = f"STAGE {state.stage_index + 1}/{len(STAGES)}" if state.mode == MODE_CAMPAIGN else f"WAVE {state.endless_wave}"
+    frame.text(2, 0, f"SCORE {state.score}", rgb("ffd700"))
+    frame.center(0, phase, rgb("5fffff"))
+    frame.text(width - 7 - len(str(best)), 0, f"BEST {best}", rgb("bcbcbc"))
+    if state.autofire_enabled:
+        frame.text(width - 6, 1, "AUTO", rgb("5fd75f"))
+    for index in range(state.lives):
+        frame.stamp(art.life(), 20 + index * 7, 0)
+    if state.hit_flash_frames > 0:
+        frame.center(height - 3, " HULL HIT ", pixels.WHITE, rgb("af0000"))
+    if state.banner_timer > 0 and state.banner_text:
+        frame.center(4, f" {state.banner_text} ", rgb("ffd700"), pixels.INK)
+    frame.center(height - 1, GAME_CONTROLS, rgb("a8a8a8"), pixels.INK)
+    if state.paused:
+        frame.panel([("P A U S E D", rgb("ffd700")), ("Press P to resume", rgb("bcbcbc"))])
+    elif state.screen in {"gameover", "cleared"}:
+        color = rgb("ff5f5f") if state.screen == "gameover" else rgb("5fff5f")
+        frame.panel([(state.result_text, color), (f"Score {state.score}", pixels.WHITE), (state.result_hint, rgb("bcbcbc"))])
+    return frame
+
+
 def render(stdscr, state: GameState, has_color: bool) -> None:
     stdscr.erase()
     height, width = stdscr.getmaxyx()
     if height < MIN_HEIGHT or width < MIN_WIDTH:
         render_small_terminal(stdscr, height, width)
+        return
+    if pixels.active():
+        draw = _title_frame if state.screen == "title" else _game_frame
+        draw(state, width, height).show(stdscr)
         return
 
     if state.screen == "title":
@@ -1001,6 +1113,7 @@ def main(stdscr) -> None:
     stdscr.nodelay(True)
     stdscr.timeout(0)
     has_color = init_colors()
+    pixels.start(has_color)
 
     scores = load_scores()
     state = GameState(

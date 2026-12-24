@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from terminal_arcade import pixels
 from terminal_arcade.ui import prepare_screen
 
 
@@ -92,6 +93,7 @@ def dino(stdscr, dead=False):
     state = game.GameState(high_score=1840)
     state.started, state.score, state.frame_count, state.running_frames = True, 1265, 400, 400
     state.current_biome = game.biome_for_score(state.score)
+    state.banner_timer = 0
     state.roar_charge = game.ROAR_CHARGE_MAX * 0.7
     state.is_jumping, state.dino_y, state.dino_vy = True, -6.0, 0.0
     rng = random.Random(3)
@@ -118,6 +120,7 @@ def kombat(stdscr):
 
 def main(stdscr) -> None:
     prepare_screen()
+    pixels.start(curses.has_colors())
     draw = globals()[sys.argv[1]](stdscr)
     draw()
     stdscr.getch()

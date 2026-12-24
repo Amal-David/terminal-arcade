@@ -10,7 +10,11 @@ import time
 from dataclasses import dataclass
 from typing import Literal
 
+from terminal_arcade import pixels
+from terminal_arcade.pixels import rgb
 from terminal_arcade.ui import prepare_screen, safe_addstr
+
+from . import art
 
 FPS = 20
 FRAME_TIME = 1.0 / FPS
@@ -36,6 +40,7 @@ ROUNDS_TO_WIN = 2
 COMBO_WINDOW_FRAMES = 26
 FINISHER_HEALTH = 18
 JUMP_FRAMES = 18
+WALK_FRAMES = 6
 
 Action = Literal[
     "idle",
@@ -76,6 +81,9 @@ PAUSE_KEYS = {ord("p"), ord("P")}
 RESTART_KEYS = {ord("r"), ord("R")}
 CONFIRM_KEYS = {curses.KEY_ENTER, 10, 13, ord(" ")}
 QUIT_KEYS = {ord("q"), ord("Q"), 27}
+
+TITLE_CONTROLS = "Left/Right or A/D choose   Enter/Space fight   Tab graphics   Q quit"
+CONTROLS = "A/D move  W jump  S crouch  J punch  K kick  U low  O heavy  H sweep  ; throw  L block  I special  F finisher"
 
 TITLE_ART = [
     "████████╗███████╗██████╗ ███╗   ███╗██╗███╗   ██╗ █████╗ ██╗",
@@ -157,6 +165,7 @@ class FighterState:
     combo_timer: int = 0
     y_offset: int = 0
     recent_hits: tuple[AttackName, ...] = ()
+    walk_timer: int = 0
 
 
 @dataclass
@@ -737,6 +746,7 @@ def move_fighter(state: CombatState, side: Side, direction: int) -> bool:
 
     fighter.x = target
     fighter.action = "walk"
+    fighter.walk_timer = WALK_FRAMES
     update_facing(state)
     return True
 
@@ -868,6 +878,8 @@ def _add_effect(state: CombatState, kind: str, x: int, y: int) -> None:
 def tick_fighter(fighter: FighterState) -> None:
     if fighter.cooldown > 0:
         fighter.cooldown -= 1
+    if fighter.walk_timer > 0:
+        fighter.walk_timer -= 1
     if fighter.action_timer > 0:
         fighter.action_timer -= 1
     if fighter.hit_stun > 0:
@@ -1134,6 +1146,9 @@ def render_title(stdscr, selected: int, roster: tuple[FighterSpec, ...], has_col
     if height < MIN_HEIGHT or width < MIN_WIDTH:
         _draw_small_terminal(stdscr, height, width)
         return
+    if pixels.active():
+        _title_frame(width, height, selected, roster).show(stdscr)
+        return
 
     title_attr = curses.color_pair(3) | curses.A_BOLD if has_color else curses.A_BOLD
     accent_attr = curses.color_pair(2) | curses.A_BOLD if has_color else curses.A_BOLD
@@ -1164,9 +1179,123 @@ def render_title(stdscr, selected: int, roster: tuple[FighterSpec, ...], has_col
         safe_addstr(stdscr, card_y + 5, x, "║" + f"Finisher: {spec.finisher_name}"[: card_w - 2].center(card_w - 2) + "║", attr)
         safe_addstr(stdscr, card_y + 6, x, "╚" + "═" * (card_w - 2) + "╝", attr)
 
-    controls = "Left/Right or A/D choose   Enter/Space fight   Q quit"
+    controls = TITLE_CONTROLS
     safe_addstr(stdscr, height - 3, max(0, (width - len(controls)) // 2), controls, dim_attr)
     stdscr.refresh()
+
+
+def _title_frame(width: int, height: int, selected: int, roster: tuple[FighterSpec, ...]) -> pixels.Frame:
+    floor = height * 2 - 18
+    frame = art.arena(width, height, floor).copy()
+    for row, line in enumerate(TITLE_ART):
+        frame.center(1 + row, line, rgb("ffaf00") if row % 2 else rgb("ffd75f"))
+    frame.center(1 + len(TITLE_ART), "K   O   M   B   A   T", rgb("ff5f5f"))
+    step = min(44, width // len(roster))
+    left = (width - step * (len(roster) - 1)) // 2
+    for index, spec in enumerate(roster):
+        x = left + index * step
+        look = art.LOOKS[spec.id]
+        chosen = index == selected
+        if chosen:
+            frame.stamp(art.spotlight(look.glow), x - art.CENTER, floor + 4)
+        sprite = art.fighter_sprite(spec.id, "victory" if chosen else "idle")
+        frame.stamp(sprite, x - art.CENTER, floor + 8 - art.GROUND)
+        name = f" {index + 1} {spec.name.upper()} "
+        frame.text(x - len(name) // 2, height - 6, name, pixels.INK if chosen else pixels.WHITE, look.glow if chosen else pixels.INK)
+    spec = roster[selected]
+    frame.rect(0, height * 2 - 10, width, 10, pixels.INK)
+    frame.center(height - 4, f"{spec.style}   HP {spec.max_health}   Speed {spec.speed}", rgb("ffd75f"))
+    frame.center(height - 3, f"Special: {spec.special_name}   Finisher: {spec.finisher_name}", rgb("bcbcbc"))
+    frame.center(height - 2, TITLE_CONTROLS, rgb("8a8a8a"))
+    return frame
+
+
+def _pixel_pose(state: CombatState, fighter: FighterState) -> tuple[str, int]:
+    """Return the pose to draw and how far into it the fighter is, in quarters."""
+    if fighter.health <= 0:
+        return "ko", 4
+    if state.phase in {"round_over", "match_over"}:
+        if state.last_winner is None:
+            return "idle", 0
+        if fighter is _side_pair(state, state.last_winner)[0]:
+            return "victory", 4
+    if fighter.action in ATTACKS:
+        elapsed = ATTACKS[fighter.action].frames - fighter.action_timer
+        return fighter.action, min(4, elapsed * 2 + 2, fighter.action_timer + 1)
+    if fighter.action in {"idle", "walk"}:
+        if fighter.walk_timer > 0:
+            return "walk", 4 if fighter.x // fighter.spec.speed % 2 else 1
+        return "idle", 0
+    return fighter.action, 4
+
+
+def _draw_pixel_bar(frame: pixels.Frame, x: int, y: int, width: int, height: int, share: float, color: pixels.RGB, from_right: bool) -> None:
+    frame.rect(x - 1, y - 1, width + 2, height + 2, rgb("d7d7d7"))
+    frame.rect(x, y, width, height, rgb("3a0000"))
+    filled = math.ceil(width * max(0.0, share))
+    left = x + width - filled if from_right else x
+    frame.rect(left, y, filled, height, color)
+    frame.rect(left, y, filled, 1, pixels.mix(color, pixels.WHITE, 0.5))
+
+
+def _game_frame(width: int, height: int, state: CombatState) -> pixels.Frame:
+    floor = height * 2 - 12
+    frame = art.arena(width, height, floor).copy()
+    clock = state.round_frames_left
+    middle = width // 2
+    for side in (-1, 1):
+        frame.stamp(art.flame((clock // 3 + side) % 4), middle + side * 27 - 4, floor - 29)
+
+    left = (width - state.arena_width) // 2
+    ground = floor + 5
+    effects = state.effects or []
+    for fighter in (state.player, state.enemy):
+        pose, step = _pixel_pose(state, fighter)
+        struck = any(e.kind == "hit" and e.age < 2 and e.x == fighter.x for e in effects)
+        breath = clock // 9 % 2 if pose == "idle" else 0
+        frame.stamp(art.shadow(), left + fighter.x - 14, ground - 1)
+        sprite = art.fighter_sprite(fighter.spec.id, pose, step, breath, fighter.facing < 0, struck)
+        frame.stamp(sprite, left + fighter.x - art.CENTER, ground - art.GROUND - fighter.y_offset * 2)
+        if fighter.action == "special" and fighter.action_timer > 2:
+            travel = (ATTACKS["special"].frames - fighter.action_timer) * 2
+            bolt = art.energy(art.LOOKS[fighter.spec.id].glow, clock % 4, fighter.facing < 0)
+            frame.stamp(bolt, left + fighter.x + fighter.facing * (24 + travel) - 13, ground - 42)
+    for effect in effects:
+        if effect.kind != "whiff":
+            tint = rgb("5fd7ff") if effect.kind == "block" else rgb("ff5f00")
+            stage = min(3, effect.age // 2)
+            frame.stamp(art.burst(effect.kind, stage, tint), left + effect.x - 15, ground - 48)
+
+    frame.rect(0, 0, width, 12, pixels.INK)
+    bar = (width - 22) // 2
+    for fighter, right in ((state.player, False), (state.enemy, True)):
+        x = width - 3 - bar if right else 3
+        share = fighter.health / fighter.spec.max_health
+        color = rgb("00d75f") if share > 0.5 else rgb("ffaf00") if share > 0.25 else rgb("ff0000")
+        # Both bars empty towards the clock.
+        _draw_pixel_bar(frame, x, 3, bar, 2, share, color, right)
+        meter = bar // 2
+        full = fighter.meter >= ATTACKS["special"].meter_cost
+        _draw_pixel_bar(frame, width - 3 - meter if right else 3, 7, meter, 1, fighter.meter / METER_MAX, rgb("5fffff") if full else rgb("0087d7"), right)
+        rounds = "●" * fighter.wins + "○" * (ROUNDS_TO_WIN - fighter.wins)
+        label = f"{rounds}  {fighter.spec.name.upper()}" if right else f"{fighter.spec.name.upper()}  {rounds}"
+        frame.text(width - 3 - len(label) if right else 3, 5, label, art.LOOKS[fighter.spec.id].glow, pixels.INK)
+    frame.center(1, f"{state.round_frames_left // FPS:02}", rgb("ffd700"), pixels.INK)
+    frame.center(3, f"ROUND {state.round_number}", rgb("bcbcbc"), pixels.INK)
+    if state.player.combo > 1:
+        frame.text(4, 8, f" {state.player.combo} HIT COMBO ", rgb("ffd700"), rgb("870000"))
+
+    if state.message_timer > 0 or state.phase != "playing":
+        frame.center(7, f" {state.message} ", rgb("ffff87"), pixels.INK)
+    prompt = {
+        "paused": " PAUSED   P resume ",
+        "round_over": " Enter/Space next round   R restart   Q quit ",
+        "match_over": " R rematch   Q quit ",
+    }.get(state.phase)
+    if prompt:
+        frame.center(9, prompt, pixels.INK, rgb("ffd700"))
+    frame.center(height - 1, CONTROLS, rgb("a8a8a8"))
+    return frame
 
 
 def _sprite_for(fighter: FighterState) -> tuple[str, ...]:
@@ -1216,6 +1345,9 @@ def render_game(stdscr, state: CombatState, has_color: bool) -> None:
     height, width = stdscr.getmaxyx()
     if height < MIN_HEIGHT or width < MIN_WIDTH:
         _draw_small_terminal(stdscr, height, width)
+        return
+    if pixels.active():
+        _game_frame(width, height, state).show(stdscr)
         return
 
     red = curses.color_pair(1) | curses.A_BOLD if has_color else curses.A_BOLD
@@ -1268,7 +1400,7 @@ def render_game(stdscr, state: CombatState, has_color: bool) -> None:
         msg = "R rematch   Q quit"
         safe_addstr(stdscr, height - 4, max(0, (width - len(msg)) // 2), msg, yellow)
 
-    controls = "A/D move  W jump  S crouch  J punch  K kick  U low  O heavy  H sweep  ; throw  L block  I special  F finisher"
+    controls = CONTROLS
     safe_addstr(stdscr, height - 2, max(0, (width - len(controls)) // 2), controls, curses.A_DIM)
     stdscr.refresh()
 
@@ -1317,6 +1449,7 @@ def main(stdscr) -> None:
     stdscr.keypad(True)
     stdscr.timeout(20)
     has_color = init_colors()
+    pixels.start(has_color)
     roster = build_roster()
     selected = 0
     state: CombatState | None = None
@@ -1327,6 +1460,8 @@ def main(stdscr) -> None:
         key = stdscr.getch()
         height, width = stdscr.getmaxyx()
         too_small = height < MIN_HEIGHT or width < MIN_WIDTH
+        if key == pixels.TOGGLE_KEY:
+            pixels.toggle()
 
         if state is None:
             if key in QUIT_KEYS:

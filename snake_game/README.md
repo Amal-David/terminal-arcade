@@ -22,6 +22,7 @@ snake-game
 | Arrow keys / `WASD` | Change direction |
 | `Space` / `Enter` | Start / Restart |
 | `P` | Pause / Resume |
+| `Tab` | Switch between pixel and classic graphics |
 | `Q` / `Esc` | Quit |
 
 ## Gameplay
