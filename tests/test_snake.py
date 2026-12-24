@@ -3,6 +3,7 @@
 import curses
 import signal
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from snake_game.game import (
@@ -16,6 +17,7 @@ from snake_game.game import (
     main,
     move_snake,
     new_game,
+    persist_high_score,
     run,
     spawn_food,
     update,
@@ -300,6 +302,17 @@ class TestGridSizing(unittest.TestCase):
         hx, hy = state.snake[0]
         self.assertEqual(hx, 20)
         self.assertEqual(hy, 15)
+
+
+class HighScoreRetryTests(unittest.TestCase):
+    def test_score_is_saved_later_when_the_first_write_fails(self) -> None:
+        state = SimpleNamespace(high_score=42, high_score_dirty=True)
+        with patch("snake_game.game.save_high_score", side_effect=[OSError, None]) as save:
+            persist_high_score(state)
+            persist_high_score(state)
+            persist_high_score(state)
+        self.assertEqual(save.call_count, 2)
+        self.assertFalse(state.high_score_dirty)
 
 
 if __name__ == "__main__":
