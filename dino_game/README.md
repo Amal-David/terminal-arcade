@@ -47,6 +47,7 @@ py -m dino_game
 | `P` | Pause / Resume |
 | `M` | Mute / Unmute |
 | `R` / `Space` / `Enter` | Restart after game over |
+| `Tab` | Switch between pixel and classic graphics |
 | `Q` / `Esc` | Quit |
 
 ## Dinosaur Roster

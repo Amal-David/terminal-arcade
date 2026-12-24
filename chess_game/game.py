@@ -8,8 +8,11 @@ from dataclasses import dataclass, field
 import random
 import time
 
+from terminal_arcade import pixels
+from terminal_arcade.pixels import rgb
 from terminal_arcade.ui import prepare_screen, safe_addstr
 
+from . import art
 from .core import (
     DIFFICULTIES,
     Position,
@@ -37,6 +40,9 @@ SPRITE_W = 10
 ENGINE_THINK_DELAY = 0.75
 ENGINE_POOL = ThreadPoolExecutor(max_workers=1)
 LOG_PANEL_W = 28
+# Glyphs for boards too small for pixel pieces. U+FE0E stops emoji rendering.
+GLYPHS = {"K": "♚", "Q": "♛", "R": "♜", "B": "♝", "N": "♞", "P": "♟"}
+TITLE_CONTROLS = "Left/Right or 1/2/3 level   Enter start   Tab graphics   Q quit"
 TITLE_ART = [
     "  ██████╗██╗  ██╗███████╗███████╗███████╗",
     " ██╔════╝██║  ██║██╔════╝██╔════╝██╔════╝",
@@ -299,6 +305,9 @@ def render_small_terminal(stdscr, height: int, width: int) -> None:
 def render_title(stdscr, state: GameState, has_color: bool) -> None:
     stdscr.erase()
     height, width = stdscr.getmaxyx()
+    if pixels.active():
+        _title_frame(state, width, height).show(stdscr)
+        return
     title_attr = curses.color_pair(2) | curses.A_BOLD if has_color else curses.A_BOLD
     accent_attr = curses.color_pair(1) | curses.A_BOLD if has_color else curses.A_BOLD
     hint_attr = curses.color_pair(5) | curses.A_BOLD if has_color else curses.A_BOLD
@@ -324,7 +333,7 @@ def render_title(stdscr, state: GameState, has_color: bool) -> None:
     )
     safe_addstr(stdscr, y + 12, max(0, (width - len(stats)) // 2), stats, accent_attr)
 
-    footer = "Left/Right or 1/2/3 choose level   Enter start   Q quit"
+    footer = TITLE_CONTROLS
     safe_addstr(stdscr, height - 2, max(0, (width - len(footer)) // 2), footer, curses.A_DIM)
     if state.message:
         safe_addstr(stdscr, height - 4, max(0, (width - len(state.message)) // 2), state.message, accent_attr)
@@ -356,9 +365,125 @@ def draw_compact_square(
         safe_addstr(stdscr, y, x + 1, middle, piece_attr)
 
 
+def controls_text(state: GameState, wide: bool) -> str:
+    if state.screen == "gameover":
+        return "Enter starts a new game. Esc quits."
+    if state.input_buffer:
+        return f"> {state.input_buffer}   Enter play   Backspace delete   Esc quit"
+    if wide:
+        return "Arrows move   Space/Enter select   X/Backspace cancel   type e2e4, undo, new or resign   Q/Esc quit"
+    return "Arrows+Space or type e2e4   X cancel   undo, new, resign   Q/Esc quit"
+
+
+def _title_frame(state: GameState, width: int, height: int) -> pixels.Frame:
+    frame = pixels.Frame(width, height, pixels.INK)
+    for y in range(0, frame.height, 10):
+        for x in range(0, width, 12):
+            light = (x // 12 + y // 10) % 2 == 0
+            frame.rect(x, y, 12, 10, rgb("ffd7af") if light else rgb("af875f"))
+    order = "rnbqkbnr"
+    for column in range(width // 12):
+        frame.stamp(art.piece(order[column % 8], False), column * 12, 0)
+        frame.stamp(art.piece(order[column % 8].upper(), False), column * 12, (frame.height - 12) // 10 * 10)
+    level = DIFFICULTIES[state.difficulty_key]
+    wins, losses, draws = (state.stats[key][state.difficulty_key] for key in ("wins", "losses", "draws"))
+    lines = [(line, rgb("ffd787")) for line in TITLE_ART]
+    lines += [
+        ("", pixels.WHITE),
+        ("Play White against the built-in engine", rgb("bcbcbc")),
+        (f"\u2190  {level.label}  \u2192", rgb("ffd700")),
+        (f"Won {wins}   Lost {losses}   Drawn {draws}", rgb("87d7af")),
+    ]
+    frame.panel(lines, rgb("5f3a00"))
+    frame.center(height - 1, TITLE_CONTROLS, rgb("bcbcbc"), pixels.INK)
+    return frame
+
+
+def _pixel_square(width: int, height: int) -> tuple[int, int]:
+    """Return the largest square, in pixels, that the window has room for."""
+    for square in ((12, 10), (10, 8), (6, 4)):
+        if height * 2 >= square[1] * 8 + 14 and width >= square[0] * 8 + 8:
+            return square
+    return 6, 4
+
+
+def _board_frame(state: GameState, width: int, height: int) -> pixels.Frame:
+    frame = pixels.Frame(width, height, rgb("121212"))
+    square_w, square_h = _pixel_square(width, height)
+    board_w, board_h = square_w * 8, square_h * 8
+    show_log = width >= board_w + LOG_PANEL_W + 14
+    left = (width - board_w - (LOG_PANEL_W + 6 if show_log else 0)) // 2
+    top = max(4, (height - board_h // 2 - 4) // 2 * 2)
+    frame.rect(left - 2, top - 2, board_w + 4, board_h + 4, rgb("5f3a00"))
+    frame.rect(left - 1, top - 1, board_w + 2, board_h + 2, rgb("af875f"))
+
+    last = state.position.history[-1].move if state.position.history else None
+    moved = {(last.from_row, last.from_col), (last.to_row, last.to_col)} if last else set()
+    targets = legal_destinations_for_selection(state)
+    cursor = (state.cursor_row, state.cursor_col)
+    for row in range(8):
+        for column in range(8):
+            spot, light = (row, column), (row + column) % 2 == 0
+            x, y = left + column * square_w, top + row * square_h
+            color = rgb("ffd7af") if light else rgb("af875f")
+            if spot == state.selected_square:
+                color = rgb("5fafff")
+            elif spot in moved:
+                color = rgb("d7d75f") if light else rgb("afaf00")
+            piece = state.position.board[row][column]
+            small = square_h == 4
+            if small and spot in targets:
+                color = rgb("87d787") if light else rgb("5faf5f")
+            frame.rect(x, y, square_w, square_h, color)
+            if spot == cursor and not small:
+                for edge in ((x, y, square_w, 1), (x, y + square_h - 1, square_w, 1), (x, y, 1, square_h), (x + square_w - 1, y, 1, square_h)):
+                    frame.rect(*edge, rgb("ff5f00"))
+            if small:
+                if spot == cursor:
+                    frame.rect(x, y, 1, square_h, rgb("ff5f00"))
+                    frame.rect(x + square_w - 1, y, 1, square_h, rgb("ff5f00"))
+                if piece != ".":
+                    tile, ink = (pixels.WHITE, pixels.BLACK) if piece.isupper() else (rgb("262626"), pixels.WHITE)
+                    frame.rect(x + 1, y, 4, 4, tile)
+                    frame.text(x + 2, y // 2, GLYPHS[piece.upper()] + "\ufe0e", ink)
+                    frame.text(x + 2, y // 2 + 1, piece.upper(), ink)
+                continue
+            if piece != ".":
+                sprite = art.piece(piece, square_h == 8)
+                frame.stamp(sprite, x + (square_w - sprite.width) // 2, y + (square_h - sprite.height) // 2)
+            if spot in targets:
+                middle_x, middle_y = x + square_w // 2 - 1, y + square_h // 2 - 1
+                frame.rect(middle_x - 1, middle_y, 4, 2, rgb("008700"))
+                frame.rect(middle_x, middle_y - 1, 2, 4, rgb("008700"))
+
+    label = rgb("d7af87")
+    for index in range(8):
+        middle = left + index * square_w + square_w // 2 - (square_w == 6)
+        frame.text(middle, (top + board_h) // 2 + 1, "ABCDEFGH"[index], label)
+        frame.text(left - 4, (top + index * square_h + square_h // 2) // 2, str(8 - index), label)
+    if show_log:
+        log_x = left + board_w + 6
+        frame.text(log_x, top // 2, f"{DIFFICULTIES[state.difficulty_key].label} engine", rgb("ffd700"))
+        for offset, entry in enumerate(state.move_log[-18:]):
+            newest = offset == len(state.move_log[-18:]) - 1
+            frame.text(log_x, top // 2 + 2 + offset, entry[:LOG_PANEL_W], pixels.WHITE if newest else rgb("8a8a8a"))
+
+    status = state.result_text if state.screen == "gameover" else state.message
+    if state.thinking and state.screen != "gameover":
+        status = "Engine is thinking" + "." * (int(time.perf_counter() * 3) % 4)
+    trouble = state.screen == "gameover" or "Illegal" in status or "Unknown" in status
+    frame.center(0, status, rgb("ff5f5f") if trouble else rgb("ffd700"))
+    controls = controls_text(state, wide=width >= 108)
+    frame.center(height - 1, controls, rgb("5fffff") if state.input_buffer else rgb("8a8a8a"))
+    return frame
+
+
 def render_board(stdscr, state: GameState, has_color: bool) -> None:
     stdscr.erase()
     height, width = stdscr.getmaxyx()
+    if pixels.active():
+        _board_frame(state, width, height).show(stdscr)
+        return
     large = width >= LARGE_WIDTH and height >= LARGE_HEIGHT
     square_w, square_h = (SQUARE_W, SQUARE_H) if large else (COMPACT_SQUARE_W, COMPACT_SQUARE_H)
     accent_attr = curses.color_pair(1) | curses.A_BOLD if has_color else curses.A_BOLD
@@ -463,15 +588,9 @@ def render_board(stdscr, state: GameState, has_color: bool) -> None:
     safe_addstr(stdscr, bottom_y, max(1, (width - len(state_line)) // 2), state_line, state_attr)
 
     controls_attr = curses.A_DIM
-    if state.screen == "gameover":
-        controls = "Enter starts a new game. Esc quits."
-    elif state.input_buffer:
-        controls = f"> {state.input_buffer}   Enter play   Backspace delete   Esc quit"
+    controls = controls_text(state, wide=large)
+    if state.input_buffer and state.screen != "gameover":
         controls_attr = accent_attr
-    elif not large:
-        controls = "Arrows+Space or type e2e4   X cancel   undo, new, resign   Q/Esc quit"
-    else:
-        controls = "Arrows move   Space/Enter select   X/Backspace cancel   type e2e4, undo, new or resign   Q/Esc quit"
     safe_addstr(stdscr, bottom_y + 1, max(1, (width - len(controls)) // 2), controls, controls_attr)
 
     message_attr = danger_attr if "Illegal" in state.message or "Unknown" in state.message else success_attr
@@ -546,6 +665,8 @@ def handle_title_input(stdscr, state: GameState) -> None:
         if key == -1:
             return
         stdscr.timeout(0)
+        if key == pixels.TOGGLE_KEY:
+            pixels.toggle()
         if key in (ord("q"), ord("Q"), 27):
             state.running = False
             return
@@ -573,6 +694,9 @@ def handle_playing_input(stdscr, state: GameState) -> None:
         if key == 27 or (key in (ord("q"), ord("Q")) and not state.input_buffer):
             state.running = False
             return
+        if key == pixels.TOGGLE_KEY:
+            pixels.toggle()
+            continue
         if key == curses.KEY_UP:
             move_cursor(state, -1, 0)
             continue
@@ -651,6 +775,7 @@ def main(stdscr) -> None:
     stdscr.nodelay(True)
     stdscr.keypad(True)
     has_color = init_colors()
+    pixels.start(has_color)
 
     state = GameState()
     last_difficulty = state.stats.get("last_difficulty")

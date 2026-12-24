@@ -28,6 +28,7 @@ tetris
 | `C` | Hold / swap, once per piece |
 | `P` | Pause / Resume |
 | `Enter` / `Space` | Start / Restart |
+| `Tab` | Switch between pixel and classic graphics |
 | `Q` / `Esc` | Quit |
 
 ## Gameplay

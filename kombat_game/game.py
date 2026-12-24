@@ -1148,7 +1148,6 @@ def render_title(stdscr, selected: int, roster: tuple[FighterSpec, ...], has_col
         return
     if pixels.active():
         _title_frame(width, height, selected, roster).show(stdscr)
-        stdscr.refresh()
         return
 
     title_attr = curses.color_pair(3) | curses.A_BOLD if has_color else curses.A_BOLD
@@ -1346,7 +1345,6 @@ def render_game(stdscr, state: CombatState, has_color: bool) -> None:
         return
     if pixels.active():
         _game_frame(width, height, state).show(stdscr)
-        stdscr.refresh()
         return
 
     red = curses.color_pair(1) | curses.A_BOLD if has_color else curses.A_BOLD

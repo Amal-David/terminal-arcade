@@ -25,6 +25,7 @@ star-blast
 | `A` / `D` / `←` / `→` | Change mode on title screen |
 | `1` / `2` | Pick Campaign / Endless |
 | `Enter` / `Space` / `R` | Start / Restart |
+| `Tab` | Switch between pixel and classic graphics |
 | `Q` / `Esc` | Quit |
 
 ## Modes

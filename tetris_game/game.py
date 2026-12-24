@@ -8,7 +8,10 @@ import signal
 import sys
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 
+from terminal_arcade import pixels
+from terminal_arcade.pixels import rgb
 from terminal_arcade.ui import prepare_screen, safe_addstr
 
 from .storage import load_high_score, save_high_score
@@ -51,6 +54,16 @@ PIECE_COLORS = {
     "Z": 5,
     "J": 6,
     "L": 7,
+}
+
+PIXEL_COLORS = {
+    "I": "00d7ff",
+    "O": "ffd700",
+    "T": "af5fff",
+    "S": "5fd700",
+    "Z": "ff5f5f",
+    "J": "5f87ff",
+    "L": "ff8700",
 }
 
 PIECE_NAMES = {
@@ -398,6 +411,8 @@ def handle_input(stdscr, state: GameState, rng: random.Random) -> str | None:
 
     if any(key in QUIT_KEYS for key in keys):
         return "quit"
+    if pixels.TOGGLE_KEY in keys:
+        pixels.toggle()
 
     if not state.started:
         if any(key in START_KEYS for key in keys):
@@ -577,6 +592,111 @@ def render_overlay(stdscr, title: str, hint: str, has_color: bool) -> None:
         safe_addstr(stdscr, oy + BOARD_H // 2 + offset, ox + 1, text.center(BOARD_W * 2), text_attr)
 
 
+@lru_cache(maxsize=64)
+def _block(kind: str, cell: int, ghost: bool = False) -> pixels.Sprite:
+    """Draw one bevelled square, or the outline that marks where it will land."""
+    color = rgb(PIXEL_COLORS[kind])
+    light, dark = pixels.mix(color, pixels.WHITE, 0.55), pixels.mix(color, pixels.BLACK, 0.4)
+    block = pixels.Art(cell, cell)
+    if ghost:
+        block.rect(0, 0, cell, cell, dark)
+        block.rect(1, 1, cell - 2, cell - 2, rgb("080808"))
+        return block.bake()
+    block.rect(0, 0, cell, cell, dark)
+    block.rect(0, 0, cell - 1, cell - 1, color)
+    block.rect(0, 0, cell if cell > 2 else 1, 1, light)
+    if cell > 3:
+        block.rect(0, 1, 1, cell - 2, pixels.mix(color, pixels.WHITE, 0.3))
+    return block.bake()
+
+
+def _backdrop(width: int, height: int) -> pixels.Frame:
+    frame = pixels.Frame(width, height, rgb("121212"))
+    for y in range(0, frame.height, 6):
+        for x in range(y // 6 % 2 * 6, width, 12):
+            frame.rect(x, y, 6, 6, pixels.INK)
+    return frame
+
+
+def _title_frame(state: GameState, width: int, height: int) -> pixels.Frame:
+    frame = _backdrop(width, height)
+    cell = 4
+    for index in range(width // 9):
+        kind = "IOTSZJL"[index * 5 % 7]
+        fall = (state.frame_count // (1 + index % 3) + index * 23) % (frame.height + 24) - 16
+        for x, y in TETROMINOES[kind][index % 4]:
+            frame.stamp(_block(kind, cell), index * 9 + x * cell, fall + y * cell)
+    colors = [rgb(PIXEL_COLORS[kind]) for kind in "ZLOSIT"]
+    lines = [(line, colors[index % 6]) for index, line in enumerate(TITLE_ART)]
+    lines += [("", pixels.WHITE), (f"High score {state.high_score}", rgb("ffd700"))]
+    lines += [("Press SPACE or ENTER to play" if state.frame_count // 10 % 2 == 0 else "", pixels.WHITE)]
+    frame.panel(lines, rgb("8787af"))
+    frame.center(height - 2, "Tab graphics", rgb("a8a8a8"), rgb("121212"))
+    frame.center(height - 1, CONTROLS, rgb("a8a8a8"), rgb("121212"))
+    return frame
+
+
+def _draw_piece(frame: pixels.Frame, kind: str, x: int, y: int, cell: int) -> None:
+    cells = TETROMINOES[kind][0]
+    left, top = min(cx for cx, _ in cells), min(cy for _, cy in cells)
+    for cx, cy in cells:
+        frame.stamp(_block(kind, cell), x + (cx - left) * cell, y + (cy - top) * cell)
+
+
+def _game_frame(state: GameState, width: int, height: int) -> pixels.Frame:
+    frame = _backdrop(width, height)
+    cell = max(2, min(5, (frame.height - 6) // BOARD_H, (width - 44) // BOARD_W))
+    left = (width - BOARD_W * cell) // 2
+    top = max(1, (frame.height - 2 - BOARD_H * cell) // 2)
+    top += 1 - top % 2
+    well = rgb("080808")
+    frame.rect(left - 2, top - 1, BOARD_W * cell + 4, BOARD_H * cell + 2, rgb("8787af"))
+    for row in range(BOARD_H):
+        for column in range(BOARD_W):
+            frame.rect(left + column * cell, top + row * cell, cell, cell, well if (row + column) % 2 else rgb("121212"))
+
+    board = board_with_current(state)
+    if state.current is not None and not state.is_dead:
+        distance = hard_drop_distance(state)
+        for x, y in cells_for(state.current):
+            if y + distance >= 0 and board[y + distance][x] is None:
+                frame.stamp(_block(state.current.kind, cell, ghost=True), left + x * cell, top + (y + distance) * cell)
+    for row, line in enumerate(board):
+        for column, kind in enumerate(line):
+            if kind is not None:
+                frame.stamp(_block(kind, cell), left + column * cell, top + row * cell)
+
+    panel = max(12, 4 * cell + 4)
+    line = (top + 1) // 2
+    hold_x, next_x = left - panel - 5, left + BOARD_W * cell + 5
+    slot = 2 * cell + 2 + (2 * cell) % 2
+    for x, label, kinds in (
+        (hold_x, "HOLD (used)" if state.hold_used else "HOLD", [state.held_kind]),
+        (next_x, "NEXT", next_kinds(state)),
+    ):
+        frame.text(x, line, label, pixels.WHITE)
+        box_y, box_h = line * 2 + 2, slot * len(kinds) + 2
+        frame.rect(x, box_y, panel, box_h, rgb("5f5f87"))
+        frame.rect(x + 1, box_y + 1, panel - 2, box_h - 2, well)
+        for index, kind in enumerate(kinds):
+            if kind is not None:
+                _draw_piece(frame, kind, x + 2, box_y + 2 + index * slot, cell)
+    stats = line + slot // 2 + 4
+    gap = 3 if height >= 34 else 2
+    for index, (label, value) in enumerate((("SCORE", state.score), ("LINES", state.lines), ("LEVEL", state.level), ("BEST", state.high_score))):
+        frame.text(hold_x, stats + index * gap, label, rgb("8787af"))
+        if gap == 3:
+            frame.text(hold_x, stats + 1 + index * gap, str(value), rgb("ffd75f"))
+        else:
+            frame.text(hold_x + 6, stats + index * gap, str(value), rgb("ffd75f"))
+    frame.center(height - 1, CONTROLS, rgb("8a8a8a"), rgb("121212"))
+    if state.is_paused:
+        frame.panel([("P A U S E D", rgb("ffd700")), ("Press P to resume", rgb("bcbcbc"))])
+    elif state.is_dead:
+        frame.panel([("G A M E   O V E R", rgb("ff5f5f")), (f"Score {state.score}", pixels.WHITE), ("Press SPACE to retry", rgb("bcbcbc"))])
+    return frame
+
+
 def render(stdscr, state: GameState, has_color: bool) -> None:
     stdscr.erase()
     height, width = stdscr.getmaxyx()
@@ -584,6 +704,10 @@ def render(stdscr, state: GameState, has_color: bool) -> None:
         msg = f"Terminal too small ({width}x{height}). Need {MIN_WIDTH}x{MIN_HEIGHT}."
         safe_addstr(stdscr, height // 2, max(0, (width - len(msg)) // 2), msg, curses.A_BOLD)
         stdscr.refresh()
+        return
+    if pixels.active():
+        draw = _game_frame if state.started else _title_frame
+        draw(state, width, height).show(stdscr)
         return
 
     if not state.started:
@@ -614,6 +738,7 @@ def main(stdscr) -> None:
     stdscr.nodelay(True)
     stdscr.timeout(0)
     has_color = init_colors()
+    pixels.start(has_color)
 
     state = GameState(high_score=load_high_score(), board=empty_board())
     rng = random.Random()

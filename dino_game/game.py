@@ -46,6 +46,7 @@ MIN_WIDTH = 70
 MIN_HEIGHT = 20
 DINO_X = 10
 SCORE_FLASH_FRAMES = 6
+CLEAR_OF_HAZARDS = 9
 BIOME_LENGTH = 300
 BANNER_FRAMES = 40
 # Terminals wait about this long before they start repeating a held key.
@@ -799,7 +800,6 @@ def render(stdscr, state: GameState, audio: AudioManager) -> None:
     if pixels.active():
         draw = _game_frame if state.started else _title_frame
         draw(state, audio, width, height).show(stdscr)
-        stdscr.refresh()
         return
 
     try:
@@ -840,6 +840,14 @@ def _pixel_pose(state: GameState) -> tuple[str, int]:
     return ("duck" if state.is_ducking else "run"), state.frame_count % art.RUN_STEPS
 
 
+def _visible_jump(rows: int, height: int) -> int:
+    """Squeeze the top of a jump, above every hazard, so the dinosaur stays in view."""
+    if rows <= CLEAR_OF_HAZARDS:
+        return rows
+    headroom = max(0, height - 18 - CLEAR_OF_HAZARDS)
+    return CLEAR_OF_HAZARDS + min(rows - CLEAR_OF_HAZARDS, round(headroom * (rows - CLEAR_OF_HAZARDS) / 12))
+
+
 def _title_frame(state: GameState, audio: AudioManager, width: int, height: int) -> pixels.Frame:
     floor = (height - 5) * 2
     biome = tuple(BIOME_LABELS)[state.frame_count // 160 % len(BIOME_LABELS)]
@@ -875,7 +883,7 @@ def _game_frame(state: GameState, audio: AudioManager, width: int, height: int) 
         frame.stamp(sprite, middle - sprite.width / 2, floor - sprite.height + lift)
     pose, step = _pixel_pose(state)
     # The hit area is centred on column 20, where the legs are.
-    hero_y = floor + 1 + int(state.dino_y) * 2
+    hero_y = floor + 1 - _visible_jump(-int(state.dino_y), height) * 2
     frame.stamp(art.dinosaur(selected_dinosaur_key(state), pose, step), 3, hero_y - art.DINO_GROUND)
     if state.roar_timer > 0:
         frame.stamp(art.roar_wave(state.roar_timer % 4), 34, hero_y - 37)
@@ -906,7 +914,7 @@ def _game_frame(state: GameState, audio: AudioManager, width: int, height: int) 
         if state.new_high_score:
             lines.append(("New best!", rgb("ffd700")))
         lines.append(("Press ENTER or SPACE to retry", rgb("bcbcbc")))
-        frame.panel(lines)
+        frame.panel(lines, top=4)
     return frame
 
 

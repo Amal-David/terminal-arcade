@@ -31,6 +31,7 @@ terminal-kombat
 | F | Finisher |
 | P | Pause |
 | R | Restart match |
+| Tab | Switch between pixel and classic graphics |
 | Q / Esc | Quit |
 
 ## The CPU opponent

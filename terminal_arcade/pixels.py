@@ -9,6 +9,7 @@ from __future__ import annotations
 import curses
 import json
 import math
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -262,10 +263,11 @@ class Frame:
     def center(self, line: int, text: str, color: RGB = WHITE, back: RGB | None = None) -> None:
         self.text((self.width - display_width(text)) // 2, line, text, color, back)
 
-    def panel(self, lines: list[tuple[str, RGB]], accent: RGB = (255, 215, 0)) -> None:
-        """Show a framed message in the middle of the screen, one row per line."""
+    def panel(self, lines: list[tuple[str, RGB]], accent: RGB = (255, 215, 0), top: int | None = None) -> None:
+        """Show a framed message, one row per line, centred unless *top* names its first row."""
         width = max(display_width(text) for text, _ in lines) + 6
-        top = (self.height // 2 - len(lines)) // 2
+        if top is None:
+            top = (self.height // 2 - len(lines)) // 2
         left = (self.width - width) // 2
         self.labels = [label for label in self.labels if not top - 1 <= label[0] <= top + len(lines)]
         self.rect(left - 1, top * 2 - 2, width + 2, len(lines) * 2 + 4, accent)
@@ -306,6 +308,13 @@ class Frame:
         needed.update((a, a) for *_, a, b in spans if a == b and a not in solid)
         _allocate(needed)
         self._draw(stdscr, spans, labels)
+        # Synchronized output: the terminal holds the picture until the frame is
+        # complete. Terminals that do not know this mode ignore it.
+        _send("\x1b[?2026h")
+        try:
+            stdscr.refresh()
+        finally:
+            _send("\x1b[?2026l")
 
     @staticmethod
     def _draw(stdscr, spans, labels) -> None:
@@ -332,6 +341,14 @@ class Frame:
             number = _pairs.get((min(color, back), max(color, back)), 0)
             attr = curses.color_pair(number) | curses.A_BOLD
             put(line, column, text, attr if color <= back else attr | curses.A_REVERSE)
+
+
+def _send(sequence: str) -> None:
+    # Curses flushes at every refresh, so writing around one keeps the order.
+    try:
+        os.write(1, sequence.encode())
+    except OSError:
+        pass
 
 
 def _allocate(needed: set[tuple[int, int]]) -> None:
