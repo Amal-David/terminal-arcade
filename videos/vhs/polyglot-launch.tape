@@ -44,10 +44,10 @@ Show
 Type "python3 -m polyglot"
 Enter
 Sleep 2.5s
-Screenshot videos/vhs/frames/polyglot-grid.png
+Screenshot videos/vhs/frames/polyglot-list.png
 Down@250ms 3
 Sleep 800ms
-Right@250ms 2
+PageDown@400ms 1
 Sleep 800ms
 Enter
 Sleep 2s

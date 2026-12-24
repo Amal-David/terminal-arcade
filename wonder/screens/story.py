@@ -141,13 +141,12 @@ class StoryScreen:
         elif self.story:
             self._render_story(stdscr, h, w)
 
-        if self.readonly:
-            footer = " ↑↓ scroll   ←/Esc back   ? help "
-        elif self.fetching:
+        if self.fetching:
             footer = " ←/Esc back   Q quit "
         else:
             saved = "♥ saved" if self.is_favorite() else "♡ save"
-            footer = f" ↑↓ scroll   R refresh   S {saved}   ←/Esc back   ? help "
+            refresh = "" if self.readonly else "R refresh   "
+            footer = f" ↑↓ scroll   {refresh}S {saved}   ←/Esc back   ? help "
         draw_status_bar(stdscr, footer)
 
     def _render_story(self, stdscr, h: int, w: int) -> None:
@@ -201,6 +200,7 @@ class StoryScreen:
             "live": ("today's fresh pick", ORIGIN_LIVE),
             "cache": ("today's pick (cached)", FRAME),
             "fallback": ("offline pick", ORIGIN_OFFLINE),
+            "session": ("from your session", FRAME),
         }.get(origin, ("today's pick", FRAME))
 
         src_text = f"Source: {source}" if source else "Source: —"

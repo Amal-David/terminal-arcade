@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import curses
+import json
+import re
 import textwrap
 from dataclasses import dataclass
 from typing import Callable
@@ -14,10 +17,15 @@ from terminal_arcade.catalog import (
     GAME_CATEGORY,
     POLYGLOT_PAIR_COUNT,
 )
+from terminal_arcade.platform import app_data_dir, locked_json_update
 from terminal_arcade.ui import prepare_screen, safe_addstr
 
 MIN_WIDTH = 80
-MIN_HEIGHT = 28
+MIN_HEIGHT = 24
+TITLE_ART_MIN_HEIGHT = 28
+
+APP_DIR_NAME = "terminal_arcade"
+STATE_FILE = "state.json"
 
 MOVE_UP_KEYS = {curses.KEY_UP, ord("k"), ord("K")}
 MOVE_DOWN_KEYS = {curses.KEY_DOWN, ord("j"), ord("J")}
@@ -71,7 +79,7 @@ class LauncherLayout:
 def compute_layout(height: int, width: int, entry_count: int) -> LauncherLayout:
     """Compute a bounded launcher layout for the current terminal."""
     footer_y = height - 2
-    panel_y = 10
+    panel_y = 10 if height >= TITLE_ART_MIN_HEIGHT else 4
     panel_height = max(8, min(18, footer_y - panel_y - 2))
     list_width = min(30, max(24, width // 3))
     list_x = 2
@@ -191,9 +199,9 @@ def build_entries() -> list[ArcadeEntry]:
             title="Tetris",
             category=GAME_CATEGORY,
             subtitle="Classic endless stacker",
-            blurb="Stack tetrominoes, chase line clears, and survive the accelerating pace with one next-piece preview.",
-            controls="←/A left  |  →/D right  |  ↓/S drop  |  SPACE hard drop  |  X/↑ cw  |  Z ccw",
-            min_size=(72, 26),
+            blurb="Stack tetrominoes, chase line clears, and survive the accelerating pace with a hold slot, a ghost piece, and three previews.",
+            controls="←/A left  |  →/D right  |  ↓/S drop  |  SPACE hard drop  |  X/↑ cw  |  Z ccw  |  C hold",
+            min_size=(80, 24),
             launch=launch_tetris,
         ),
         ArcadeEntry(
@@ -201,9 +209,9 @@ def build_entries() -> list[ArcadeEntry]:
             title="Chess",
             category=GAME_CATEGORY,
             subtitle="Rule-based strategy duel",
-            blurb="Play White against a built-in engine on a full-screen pixel board with denser piece sprites and legal-move hints.",
+            blurb="Play White against a built-in engine with legal-move hints, on a pixel board or a compact one that fits 80x24.",
             controls="Arrows move cursor  |  Space/Enter select  |  X cancel  |  undo/new/resign",
-            min_size=(108, 48),
+            min_size=(80, 24),
             launch=launch_chess,
         ),
         ArcadeEntry(
@@ -253,7 +261,7 @@ def build_entries() -> list[ArcadeEntry]:
             subtitle="Learn a language",
             blurb=f"Pick one of {POLYGLOT_PAIR_COUNT} language pairs. Selecting a pair installs an ambient hook that surfaces alphabet, vocabulary, and sentences while you work.",
             controls="Arrows pick  |  Enter open  |  I install  |  C cadence  |  P print snippet  |  Q back",
-            min_size=(96, 28),
+            min_size=(80, 24),
             launch=launch_polyglot,
         ),
     ]
@@ -318,14 +326,14 @@ def render(stdscr, entries: list[ArcadeEntry], selected: int, has_color: bool) -
     selected_attr = (curses.color_pair(1) | curses.A_REVERSE | curses.A_BOLD) if has_color else (curses.A_REVERSE | curses.A_BOLD)
 
     y = 1
-    for line in TITLE_ART:
+    for line in TITLE_ART if height >= TITLE_ART_MIN_HEIGHT else ["A R C A D E"]:
         safe_addstr(stdscr, y, max(0, (width - len(line)) // 2), line, title_attr)
         y += 1
 
     subtitle = "Pick a cabinet, press play, and return here when you quit."
-    safe_addstr(stdscr, y + 1, max(0, (width - len(subtitle)) // 2), subtitle, sub_attr)
-
     layout = compute_layout(height, width, len(entries))
+    safe_addstr(stdscr, layout.list_y - 2, max(0, (width - len(subtitle)) // 2), subtitle, sub_attr)
+
     _draw_box(
         stdscr,
         layout.list_y,
@@ -400,12 +408,16 @@ def render(stdscr, entries: list[ArcadeEntry], selected: int, has_color: bool) -
         safe_addstr(stdscr, layout.detail_y + 5 + offset, layout.detail_x + 3, line)
 
     size_text = f"Needs terminal: {current.min_size[0]}x{current.min_size[1]}+"
+    size_attr = meta_attr
+    if width < current.min_size[0] or height < current.min_size[1]:
+        size_text += f" (now {width}x{height})"
+        size_attr = title_attr | curses.A_REVERSE
     safe_addstr(
         stdscr,
         layout.detail_bottom - 4,
         layout.detail_x + 3,
         size_text,
-        meta_attr,
+        size_attr,
     )
 
     controls_label = "Controls"
@@ -478,14 +490,67 @@ def open_launcher(entries: list[ArcadeEntry], initial_index: int = 0) -> int | N
         return None
 
 
+def find_entry(name: str, entries: list[ArcadeEntry]) -> int | None:
+    """Return the index of the cabinet that *name* refers to."""
+
+    def squash(text: str) -> str:
+        return re.sub(r"[\W_]+", "", text.lower())
+
+    wanted = squash(name)
+    for index, entry in enumerate(entries):
+        names = {squash(entry.id), squash(entry.title), *entry.id.split("_")}
+        # "snake-game" and "chess-game" are the names of the installed scripts.
+        if wanted in names or wanted.removesuffix("game") in names:
+            return index
+    return None
+
+
+def load_last_played(entries: list[ArcadeEntry]) -> int:
+    """Return the index of the last cabinet played, or the first one."""
+    try:
+        path = app_data_dir(APP_DIR_NAME) / STATE_FILE
+        last_played = json.loads(path.read_text(encoding="utf-8"))["last_played"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return 0
+    return next((i for i, entry in enumerate(entries) if entry.id == last_played), 0)
+
+
+def play(entry: ArcadeEntry) -> None:
+    """Remember the cabinet and start it."""
+    try:
+        locked_json_update(
+            app_data_dir(APP_DIR_NAME) / STATE_FILE, {}, lambda state: state.update(last_played=entry.id)
+        )
+    except OSError:
+        pass
+    entry.launch()
+
+
 def run() -> None:
     """Entry point for the arcade launcher."""
     entries = build_entries()
-    selected = 0
+    cabinets = "cabinets:\n" + "\n".join(
+        f"  {entry.id.replace('_', '-'):<16} {entry.subtitle}" for entry in entries
+    )
+    parser = argparse.ArgumentParser(
+        prog="arcade",
+        description="Open the arcade launcher, or start one cabinet directly.",
+        epilog=cabinets,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("cabinet", nargs="*", help="cabinet to start, for example: snake")
+    name = " ".join(parser.parse_args().cabinet)
+    if name:
+        choice = find_entry(name, entries)
+        if choice is None:
+            parser.error(f"unknown cabinet: {name}\n\n{cabinets}")
+        play(entries[choice])
+        return
 
+    selected = load_last_played(entries)
     while True:
         choice = open_launcher(entries, selected)
         if choice is None:
             return
         selected = choice
-        entries[choice].launch()
+        play(entries[choice])

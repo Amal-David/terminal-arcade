@@ -1,29 +1,31 @@
-"""Collection screen — shows favorites and reading lists."""
+"""Collection screen — shows favorites, reading lists and quotes."""
 
 from __future__ import annotations
 
 import curses
 
 from bookshelf.data.books import Book
-from bookshelf.ui.ascii_art import GENRE_ICONS, truncate
+from bookshelf.ui.ascii_art import GENRE_ICONS, truncate, wrap_text
 from bookshelf.ui.colors import (
     BODY_TEXT,
     FAVORITE_HEART,
     GENRE_COLORS,
+    QUOTE_TEXT,
     SHELF_FRAME,
     TITLE_HIGHLIGHT,
 )
 from bookshelf.ui.widgets import draw_centered, draw_status_bar, safe_addstr
 
-TABS = ["Favorites", "Read", "Want to Read", "Stats"]
+TABS = ["Favorites", "Read", "Want to Read", "Quotes", "Stats"]
 
 
 class CollectionScreen:
     """User's personal book collection."""
 
-    def __init__(self, books: list[Book], state: dict):
+    def __init__(self, books: list[Book], state: dict, recent_quotes: list[dict]):
         self.all_books = books
         self.state = state
+        self.recent_quotes = recent_quotes
         self.tab_idx = 0
         self.cursor = 0
         self.scroll_offset = 0
@@ -47,10 +49,22 @@ class CollectionScreen:
             return books[self.cursor]
         return None
 
+    def _quotes(self) -> list[dict]:
+        """Recent quotes, then saved ones, newest first in each part."""
+        if TABS[self.tab_idx] != "Quotes":
+            return []
+        return self.recent_quotes + self.state["saved_quotes"][::-1]
+
+    def selected_quote(self) -> dict | None:
+        quotes = self._quotes()
+        if 0 <= self.cursor < len(quotes):
+            return quotes[self.cursor]
+        return None
+
     def handle_input(self, key: int) -> str | None:
         """Handle input. Returns action string or None.
 
-        Actions: 'back', 'open'
+        Actions: 'back', 'open', 'toggle_quote'
         """
         if key in (27, ord("q"), ord("Q"), curses.KEY_BACKSPACE, 127):
             return "back"
@@ -65,11 +79,13 @@ class CollectionScreen:
         elif key in (curses.KEY_UP, ord("k")):
             self.cursor = max(0, self.cursor - 1)
         elif key in (curses.KEY_DOWN, ord("j")):
-            books = self._current_list()
-            self.cursor = max(0, min(len(books) - 1, self.cursor + 1))
+            items = self._quotes() or self._current_list()
+            self.cursor = max(0, min(len(items) - 1, self.cursor + 1))
         elif key in (10, 13, curses.KEY_ENTER):
             if self._current_list():
                 return "open"
+        elif key in (ord("s"), ord("S")) and self.selected_quote():
+            return "toggle_quote"
 
         return None
 
@@ -99,14 +115,18 @@ class CollectionScreen:
             curses.color_pair(SHELF_FRAME) | curses.A_DIM,
         )
 
-        if self.tab_idx == 3:
-            # Stats view
+        hints = "Enter: Open"
+        if TABS[self.tab_idx] == "Stats":
             self._render_stats(stdscr)
+        elif TABS[self.tab_idx] == "Quotes":
+            self._render_quotes(stdscr)
+            saved = self.selected_quote() in self.state["saved_quotes"]
+            hints = "s: Remove Quote" if saved else "s: Save Quote"
         else:
             # Book list view
             self._render_book_list(stdscr)
 
-        draw_status_bar(stdscr, " Tab: Switch Section  ↑↓: Navigate  Enter: Open  Esc: Back")
+        draw_status_bar(stdscr, f" Tab: Switch Section  ↑↓: Navigate  {hints}  Esc: Back")
 
     def _render_stats(self, stdscr) -> None:
         h, w = stdscr.getmaxyx()
@@ -132,6 +152,65 @@ class CollectionScreen:
                 curses.color_pair(TITLE_HIGHLIGHT) | curses.A_BOLD,
             )
             y += 2
+
+    def _render_quotes(self, stdscr) -> None:
+        h, w = stdscr.getmaxyx()
+        quotes = self._quotes()
+        list_start = 5
+        preview_y = h - 8  # separator, five lines of quote, attribution, status bar
+        visible_rows = preview_y - list_start
+
+        if not quotes:
+            empty_msg = "No quotes yet. Quotes shown by the ambient hook appear here."
+            draw_centered(stdscr, list_start + 2, empty_msg, curses.A_DIM)
+            return
+
+        # The list shrinks when a saved quote is removed
+        self.cursor = min(self.cursor, len(quotes) - 1)
+
+        rows: list = []
+        for idx, quote in enumerate(quotes):
+            if idx == 0 and self.recent_quotes:
+                rows.append("RECENT")
+            if idx == len(self.recent_quotes):
+                rows.append("SAVED")
+            if idx == self.cursor:
+                cursor_row = len(rows)
+            rows.append(quote)
+
+        # The first quote also brings its heading into view
+        self.scroll_offset = min(self.scroll_offset, cursor_row if self.cursor else 0)
+        self.scroll_offset = max(self.scroll_offset, cursor_row - visible_rows + 1)
+
+        visible = rows[self.scroll_offset:self.scroll_offset + visible_rows]
+        for i, row in enumerate(visible):
+            row_y = list_start + i
+            if isinstance(row, str):
+                safe_addstr(
+                    stdscr, row_y, 2, row, curses.color_pair(SHELF_FRAME) | curses.A_BOLD
+                )
+                continue
+            star = "★" if row in self.state["saved_quotes"] else " "
+            line = f"  {star} {truncate(row['text'], w - 7)}"
+            if self.scroll_offset + i == cursor_row:
+                safe_addstr(
+                    stdscr, row_y, 0, line.ljust(w - 1), curses.A_REVERSE | curses.A_BOLD
+                )
+            else:
+                safe_addstr(stdscr, row_y, 0, line, curses.color_pair(BODY_TEXT))
+
+        quote = quotes[self.cursor]
+        safe_addstr(
+            stdscr, preview_y, 1, "─" * (w - 2),
+            curses.color_pair(SHELF_FRAME) | curses.A_DIM,
+        )
+        lines = wrap_text(f'"{quote["text"]}"', min(w - 4, 76))[:5]
+        for i, line in enumerate(lines, 1):
+            safe_addstr(stdscr, preview_y + i, 2, line, curses.color_pair(QUOTE_TEXT))
+        safe_addstr(
+            stdscr, preview_y + len(lines) + 1, 4,
+            f"— {quote['author']}, {quote['title']}", curses.A_DIM,
+        )
 
     def _render_book_list(self, stdscr) -> None:
         h, w = stdscr.getmaxyx()

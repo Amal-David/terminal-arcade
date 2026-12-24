@@ -1,4 +1,4 @@
-"""Shared quote selection logic used by Claude (hook.py) and Codex (codex_notify.py).
+"""Shared quote selection logic used by the Claude and Codex hooks.
 
 Picks a quote with variety: deprioritizes recently shown quotes and quotes
 already shown several times, exhausting the unseen pool before repeating.
@@ -17,6 +17,9 @@ if PROJECT_ROOT not in sys.path:
 # How many recent quote indices to avoid repeating
 RECENT_WINDOW = 50
 
+# How many shown quotes the collection's Quotes tab lists
+RECENT_QUOTES = 20
+
 
 def get_context_tags(input_data: dict) -> list[str]:
     """Extract context tags from tool call data (Claude PostToolUse payload)."""
@@ -27,13 +30,12 @@ def get_context_tags(input_data: dict) -> list[str]:
     tool_name = input_data.get("tool_name", "")
     text_sources.append(tool_name.lower())
 
-    command = input_data.get("command", "")
-    if command:
-        text_sources.append(command.lower())
-
-    file_path = input_data.get("file_path", "")
-    if file_path:
-        text_sources.append(file_path.lower())
+    tool_input = input_data.get("tool_input")
+    if isinstance(tool_input, dict):
+        # With the project path left in, a folder such as ~/new-app would match every call.
+        cwd = str(input_data.get("cwd") or "")
+        for key in ("command", "file_path"):
+            text_sources.append(str(tool_input.get(key) or "").replace(cwd, "").lower())
 
     combined = " ".join(text_sources)
 
@@ -111,10 +113,11 @@ def pick_quote(context_tags: list[str] | None = None) -> dict | None:
     """Pick a quote, avoiding recently shown ones and deprioritizing repeats.
 
     Side effects: updates shown_counts, recent_indices, last_quote_idx,
-    total_quotes_shown in the shared hook state.
+    total_quotes_shown, recent_quotes in the shared hook state.
     """
     from bookshelf.data.quotes import QUOTES
     from bookshelf.skill.config import update_hook_state
+    from bookshelf.storage import valid_quotes
 
     if not QUOTES:
         return None
@@ -134,6 +137,11 @@ def pick_quote(context_tags: list[str] | None = None) -> dict | None:
         state["recent_indices"] = recent_indices
         state["last_quote_idx"] = idx
         state["total_quotes_shown"] = state.get("total_quotes_shown", 0) + 1
+
+        # The text itself, not its index: catalog edits shift the indices.
+        shown = {"text": q.text, "title": q.book_title, "author": q.author}
+        recent = [r for r in valid_quotes(state.get("recent_quotes")) if r != shown]
+        state["recent_quotes"] = [*recent, shown][-RECENT_QUOTES:]
 
         return {
             "text": q.text,

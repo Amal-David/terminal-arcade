@@ -25,7 +25,10 @@ DEFAULT_STATE = {
     "last_viewed_book": None,
     "quotes_seen": 0,
     "books_explored": 0,
+    "saved_quotes": [],
 }
+
+QUOTE_FIELDS = ("text", "title", "author")
 
 
 def data_dir(base_dir: Path | None = None) -> Path:
@@ -50,8 +53,27 @@ def _save_json(filename: str, payload: dict, base_dir: Path | None = None) -> No
     atomic_write_json(path, payload)
 
 
+def valid_quotes(value) -> list[dict]:
+    """Return the usable quotes in a stored list, dropping anything malformed."""
+    if not isinstance(value, list):
+        return []
+    return [
+        {field: quote[field] for field in QUOTE_FIELDS}
+        for quote in value
+        if isinstance(quote, dict)
+        and all(isinstance(quote.get(field), str) for field in QUOTE_FIELDS)
+    ]
+
+
+def format_quote(text: str, title: str, author: str) -> str:
+    """Format a quote as plain text for the clipboard and the command line."""
+    return f'"{text}"\n— {author}, {title}'
+
+
 def load_state(base_dir: Path | None = None) -> dict:
-    return _load_json(STATE_FILE, DEFAULT_STATE, base_dir)
+    state = _load_json(STATE_FILE, DEFAULT_STATE, base_dir)
+    state["saved_quotes"] = valid_quotes(state["saved_quotes"])
+    return state
 
 
 def load_config(base_dir: Path | None = None) -> dict:
@@ -68,6 +90,7 @@ def _update_state(update: Callable[[dict], None], base_dir: Path | None = None) 
     def apply(state: dict) -> dict:
         for key, value in copy.deepcopy(DEFAULT_STATE).items():
             state.setdefault(key, value)
+        state["saved_quotes"] = valid_quotes(state["saved_quotes"])
         update(state)
         return state
 
@@ -91,6 +114,18 @@ def set_mark(mark: str, title: str, on: bool, base_dir: Path | None = None) -> d
             state[mark].append(title)
         if opposite:
             state[opposite] = [t for t in state[opposite] if t != title]
+
+    return _update_state(update, base_dir)
+
+
+def set_quote_saved(quote: dict, on: bool, base_dir: Path | None = None) -> dict:
+    """Save or remove a {text, title, author} quote. Returns the saved state."""
+
+    def update(state: dict) -> None:
+        if not on:
+            state["saved_quotes"] = [q for q in state["saved_quotes"] if q != quote]
+        elif quote not in state["saved_quotes"]:
+            state["saved_quotes"].append(quote)
 
     return _update_state(update, base_dir)
 

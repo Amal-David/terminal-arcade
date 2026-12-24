@@ -8,9 +8,10 @@ import datetime as _dt
 from terminal_arcade.ui import prepare_screen
 
 from wonder.fetcher import CATEGORIES, SURPRISE
-from wonder.screens.category import CategoryScreen
+from wonder.screens.category import SESSION, CategoryScreen
 from wonder.screens.favorites import FavoritesScreen
 from wonder.screens.story import StoryScreen
+from wonder.skill.config import last_shown_story
 from wonder.storage import (
     increment_stories_seen,
     load_cache,
@@ -63,7 +64,7 @@ def main(stdscr) -> None:
     favorites = list(state.get("favorites", []))
 
     cache = load_cache()
-    category_screen = CategoryScreen(_today_status(cache), len(favorites))
+    category_screen = CategoryScreen(_today_status(cache), len(favorites), last_shown_story())
     screen_stack: list = [category_screen]
     show_help = False
 
@@ -108,6 +109,10 @@ def main(stdscr) -> None:
                 break
             elif action == "open":
                 category = current.selected_category()
+                if category == SESSION:
+                    story = dict(current.session_story, origin="session")
+                    screen_stack.append(StoryScreen(story["category"], favorites, readonly_story=story))
+                    continue
                 story_screen = StoryScreen(category, favorites)
                 screen_stack.append(story_screen)
                 increment_stories_seen()

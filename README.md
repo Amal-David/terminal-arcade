@@ -1,214 +1,126 @@
+<div align="center">
+
 # Terminal Arcade
 
-A retro arcade for your terminal — pure Python, zero dependencies, curses-based. Six fully playable games and three ambient companions share one launcher: **Bookshelf**, **Wonder**, and **Polyglot**, with 70 language pairs for learning while you work. Drop-in **Claude Code** and **Codex** hooks can surface a curated book quote, a daily wonder, or a language phrase every Nth tool call — configurable cadence (5 / 10 / 20) so the wisdom lands without breaking your flow.
+**Six retro games and three companions for your terminal.**<br>
+Pure Python. Zero dependencies. Hooks for Claude Code and Codex.
 
-```bash
-python3 -m bookshelf.skill.cadence 10   # one quote per 10 tool calls
-```
+[![CI](https://github.com/Amal-David/terminal-arcade/actions/workflows/ci.yml/badge.svg)](https://github.com/Amal-David/terminal-arcade/actions/workflows/ci.yml)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
+![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)
+![macOS and Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Topics:** `python` · `terminal` · `curses` · `arcade` · `retro-games` · `games` · `cli` · `claude-code` · `codex` · `bookshelf` · `polyglot` · `language-learning` · `ascii-art` · `chiptune`
+![The arcade launcher, listing six games and three companions](assets/screenshots/arcade_launcher.png)
 
-![Arcade Launcher](assets/screenshots/arcade_launcher.png)
+</div>
 
-## Games
+## Quick start
 
-### Star Blast
-
-A large-sprite terminal space shooter with a full-size ship, asteroid obstacles, enemy craft, carrier bosses, punchier blast/impact effects, CC0 sci-fi SFX, campaign stages, and endless survival.
-
-![Star Blast — Gameplay](assets/screenshots/star_blast_gameplay.png)
-
-[Read more →](star_blast/README.md)
-
-### Terminal Kombat
-
-An original large-sprite 16-bit terminal fighter with selectable warriors, CPU pressure, best-of-three rounds, jumps, crouches, throws, sweeps, blocking, meter, specials, and finishers.
-
-```bash
-python3 -m kombat_game              # or: terminal-kombat
-```
-
-[Read more →](kombat_game/README.md)
-
-### Dino Run
-
-An endless runner with 10 selectable dinosaurs, 3 rotating biomes, a charge-based roar mechanic, and retro audio.
-
-![Dino Run — Gameplay](assets/screenshots/dino_gameplay.png)
-
-[Read more →](dino_game/README.md)
-
-### Snake
-
-Classic Nokia snake for your terminal. Wall collisions, speed progression, and bonus food.
-
-![Snake — Gameplay](assets/screenshots/snake_gameplay.png)
-
-[Read more →](snake_game/README.md)
-
-### Tetris
-
-Classic endless block stacking with standard wall kicks, one next-piece preview, and level-based speed-up.
-
-![Tetris — Gameplay](assets/screenshots/tetris_gameplay.png)
-
-[Read more →](tetris_game/README.md)
-
-### Chess
-
-Play White against a built-in rule-based engine on a full-screen pixel-art board with easy, medium, and hard difficulty levels.
-
-![Chess — Gameplay](assets/screenshots/chess_gameplay.png)
-
-[Read more →](chess_game/README.md)
-
-## Ambient companions
-
-### The Bookshelf
-
-A terminal book discovery app with 983 books across eight genres: fiction, history, motivation, philosophy, psychology, romance, science, and startup. Browse, search, collect favorites, and explore quotes.
-
-![The Bookshelf — Browse](assets/screenshots/bookshelf_browse.png)
-![The Bookshelf — Detail](assets/screenshots/bookshelf_detail.png)
-
-The ambient hook surfaces a curated quote every Nth tool call — inline in your Claude Code or Codex session:
-
-![The Bookshelf — Ambient Hook](assets/screenshots/bookshelf_ambient_hook.png)
-
-[Read more →](bookshelf/README.md)
-
-### Wonder
-
-Pick a mood — funny, heartwarming, weird, or inspiring — and pull one fresh fact or story from the internet for the day. Caches the day's pick so re-opens are instant, falls back to a bundled curated set when offline. Doubles as a Claude Code + Codex ambient hook (once daily by default).
-
-```bash
-python3 -m wonder              # or: wonder
-```
-
-[Read more →](wonder/README.md)
-
-### Polyglot
-
-Pick one of 70 language pairs and Polyglot installs a Claude Code + Codex hook that surfaces a phrase from that pair every Nth tool call — at least 250 items per pair (more than 18,000 total). Switching pairs never re-edits `settings.json`; only the active-pair config flips.
-
-![Polyglot — Ambient Hook](assets/screenshots/polyglot_ambient_hook.png)
-
-```bash
-python3 -m polyglot                          # or: polyglot   — opens the 70-pair cabinet
-python3 -m polyglot.skill.installer status   # see what's installed and which pair is active
-python3 -m polyglot.skill.cadence 10 --both  # one phrase per 10 events on both Claude and Codex
-```
-
-[Read more →](polyglot/README.md)
-
-## Requirements
-
-- Python 3.10+
-- macOS or Linux with a curses-capable terminal
-- macOS for audio playback (optional — game works without sound)
-- Windows is not currently supported.
-
-## Install
+There is nothing to install. Clone it and play:
 
 ```bash
 git clone https://github.com/Amal-David/terminal-arcade.git
 cd terminal-arcade
-pip install -e .
-```
-
-### `error: externally-managed-environment` (Homebrew Python, PEP 668)
-
-Newer Pythons (e.g. Homebrew's `python@3.13` / `python@3.14`) refuse a bare `pip install` to protect the system install. Either use `pipx`, a venv, or pass `--user --break-system-packages`:
-
-```bash
-# Option A — pipx (recommended; isolates the install)
-brew install pipx
-pipx install -e .
-
-# Option B — venv
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
-
-# Option C — user install with the override
-pip install --user --break-system-packages -e .
-```
-
-### `command not found: arcade` after install
-
-`pip` writes the launchers (`arcade`, `dino-run`, `snake-game`, `tetris`, `chess-game`, `star-blast`, `terminal-kombat`, `bookshelf`, `wonder`, `polyglot`) into Python's user-script directory, which is **not on `PATH` by default** on macOS. Add it permanently:
-
-```bash
-# macOS / Linux — add to ~/.zshrc (or ~/.bashrc) and reload your shell
-echo 'export PATH="$(python3 -m site --user-base)/bin:$PATH"' >> ~/.zshrc
-source ~/.zshrc
-```
-
-User script directories:
-
-| OS | Script directory |
-|---|---|
-| macOS | `$(python3 -m site --user-base)/bin` |
-| Linux | `$(python3 -m site --user-base)/bin` |
-
-Prefer not to touch `PATH`? Run the modules directly instead — this always works after `pip install -e .`:
-
-```bash
-python3 -m terminal_arcade   # full launcher (or: arcade)
-python3 -m dino_game
-python3 -m snake_game
-python3 -m tetris_game
-python3 -m chess_game
-python3 -m star_blast
-python3 -m kombat_game
-python3 -m bookshelf
-python3 -m wonder
-python3 -m polyglot
-```
-
-## Run
-
-The module form (`python3 -m ...`) always works after `pip install -e .`. The short script names (`arcade`, `dino-run`, etc.) only work if the user script directory is on your `PATH` — see the install notes above if `command not found`.
-
-```bash
-# Full arcade launcher (recommended — always works)
 python3 -m terminal_arcade
-# or, if user scripts are on PATH: arcade
-
-# Direct shortcuts
-
-# Dino Run
-python3 -m dino_game        # or: dino-run
-
-# Snake
-python3 -m snake_game       # or: snake-game
-
-# Tetris
-python3 -m tetris_game      # or: tetris
-
-# Chess
-python3 -m chess_game       # or: chess-game
-
-# Star Blast
-python3 -m star_blast       # or: star-blast
-
-# Terminal Kombat
-python3 -m kombat_game      # or: terminal-kombat
-
-# The Bookshelf
-python3 -m bookshelf        # or: bookshelf
-
-# Wonder
-python3 -m wonder           # or: wonder
-
-# Polyglot
-python3 -m polyglot         # or: polyglot
 ```
 
-## Test
+Start one directly with `python3 -m terminal_arcade tetris`.
+
+## Games
+
+| | |
+|:---:|:---:|
+| [![Tetris with a ghost piece, hold slot and three previews](assets/screenshots/tetris_gameplay.png)](tetris_game/README.md)<br>**[Tetris](tetris_game/README.md)**<br>Hold slot, ghost piece, three previews, wall kicks | [![Chess on a pixel-art board](assets/screenshots/chess_gameplay.png)](chess_game/README.md)<br>**[Chess](chess_game/README.md)**<br>Play White against a built-in engine at three levels |
+| [![Star Blast, a ship firing at a carrier and enemy craft](assets/screenshots/star_blast_gameplay.png)](star_blast/README.md)<br>**[Star Blast](star_blast/README.md)**<br>Space shooter with bosses, a campaign and endless mode | [![Terminal Kombat, Volt kicking Nyx](assets/screenshots/kombat_gameplay.png)](kombat_game/README.md)<br>**[Terminal Kombat](kombat_game/README.md)**<br>One-on-one fighter whose CPU punishes repeated moves |
+| [![Dino Run, a dinosaur jumping over plants](assets/screenshots/dino_gameplay.png)](dino_game/README.md)<br>**[Dino Run](dino_game/README.md)**<br>Endless runner with 10 dinosaurs, 3 biomes and a roar | [![Snake heading for food](assets/screenshots/snake_gameplay.png)](snake_game/README.md)<br>**[Snake](snake_game/README.md)**<br>The Nokia classic, with bonus food and rising speed |
+
+## Companions
+
+### Bookshelf
+
+Browse, search and collect from 983 books across eight genres, with quotes and summaries. [Read more](bookshelf/README.md) · [Website](https://bookshelf-8dz.pages.dev/)
+
+![Bookshelf with the book list on the left and the selected book on the right](assets/screenshots/bookshelf_browse.png)
+
+### Polyglot
+
+Learn a language a phrase at a time. Pick from 70 language pairs, each with at least 250 words and phrases. [Read more](polyglot/README.md) · [Website](https://polyglot-5os.pages.dev/)
+
+![Polyglot's list of language pairs](assets/screenshots/polyglot_pairs.png)
+
+### Wonder
+
+One fact or story a day: funny, heartwarming, weird or inspiring. It works offline too. [Read more](wonder/README.md)
+
+![Wonder's mood menu](assets/screenshots/wonder_moods.png)
+
+## Hooks for Claude Code and Codex
+
+See a book quote, a new phrase or the day's wonder while your coding agent works:
+
+![A Bookshelf quote appearing in a coding session](assets/screenshots/bookshelf_ambient_hook.png)
+
+Run these from the cloned folder. The installer shows what it will change and asks first:
 
 ```bash
-python3 -m unittest discover -s tests -v
+python3 -m bookshelf.skill.installer install   # or polyglot, or wonder
+python3 -m bookshelf.skill.cadence 10          # show one every 10 tool calls
 ```
+
+- **Claude Code** shows a quote or phrase every few tool calls. **Codex** shows one every few turns, and asks you to trust the hook the first time.
+- Wonder appears once a day in each.
+- To remove a hook, run the same installer with `uninstall`.
+
+## Get the `arcade` command
+
+To run `arcade`, `tetris` or `bookshelf` from any folder, install with [pipx](https://pipx.pypa.io/):
+
+```bash
+pipx install git+https://github.com/Amal-David/terminal-arcade.git
+```
+
+Install from GitHub as shown. The `terminal-arcade` package on PyPI is a different project.
+
+<details>
+<summary><b>All commands and window sizes</b></summary>
+
+<br>
+
+| Cabinet | After pipx | From the cloned folder | Smallest window |
+|---|---|---|---|
+| Launcher | `arcade` | `python3 -m terminal_arcade` | 80x24 |
+| Dino Run | `dino-run` | `python3 -m dino_game` | 70x20 |
+| Snake | `snake-game` | `python3 -m snake_game` | 50x20 |
+| Tetris | `tetris` | `python3 -m tetris_game` | 80x24 |
+| Chess | `chess-game` | `python3 -m chess_game` | 80x24 (pixel-art board: 108x48) |
+| Star Blast | `star-blast` | `python3 -m star_blast` | 96x34 |
+| Terminal Kombat | `terminal-kombat` | `python3 -m kombat_game` | 118x38 |
+| Bookshelf | `bookshelf` | `python3 -m bookshelf` | 80x24 (side-by-side view: 120 wide) |
+| Wonder | `wonder` | `python3 -m wonder` | 80x24 |
+| Polyglot | `polyglot` | `python3 -m polyglot` | 80x24 |
+
+</details>
+
+<details>
+<summary><b>Installation problems</b></summary>
+
+<br>
+
+**`command not found: arcade`** Run `pipx ensurepath`, then open a new terminal.
+
+**`externally-managed-environment`** Homebrew's Python blocks a plain `pip install`. Use pipx as above, or run from the cloned folder.
+
+</details>
+
+## Requirements
+
+- Python 3.10 or newer, on macOS or Linux. Windows is not currently supported.
+- Sound plays on macOS only. Every game works without it.
+
+## Contributing
+
+Run the tests with `python3 -m unittest discover -s tests`. Retake the screenshots with `bash videos/vhs/screenshots.sh`, which needs [VHS](https://github.com/charmbracelet/vhs) and ffmpeg.
 
 ## License
 

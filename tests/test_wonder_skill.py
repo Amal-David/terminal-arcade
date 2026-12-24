@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import datetime as _dt
 import io
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,7 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from wonder.skill import cadence, codex_notify, hook  # noqa: E402
+from wonder.skill import cadence, hook  # noqa: E402
 from wonder.skill import config as skill_config  # noqa: E402
 from wonder.skill import wonder_picker  # noqa: E402
 
@@ -64,44 +66,71 @@ class WonderPickerTest(unittest.TestCase):
         self.assertIn("Honey never spoils.", msg)
         self.assertIn("uselessfacts.jsph.pl", msg)
 
-    def test_format_notification_truncates_long_body(self) -> None:
-        story = {
-            "category": "inspiring",
-            "title": "Long",
-            "body": "x" * 500,
-            "source": "Bundled",
-            "origin": "fallback",
-        }
-        title, body = wonder_picker.format_notification(story)
-        self.assertIn("Inspiring", title)
-        self.assertLessEqual(len(body), wonder_picker.NOTIFY_BODY_MAX)
-
 
 class ShouldFireTest(unittest.TestCase):
     def test_daily_fires_once_per_day(self) -> None:
         state: dict = {}
-        self.assertTrue(hook._should_fire("daily", state))
-        self.assertFalse(hook._should_fire("daily", state))
+        self.assertTrue(hook._should_fire("daily", state, "claude"))
+        self.assertFalse(hook._should_fire("daily", state, "claude"))
 
     def test_off_never_fires(self) -> None:
         state: dict = {}
-        self.assertFalse(hook._should_fire("off", state))
+        self.assertFalse(hook._should_fire("off", state, "claude"))
         self.assertEqual(state, {})
 
     def test_n_mode_fires_every_n(self) -> None:
         state: dict = {}
-        outcomes = [hook._should_fire(3, state) for _ in range(7)]
+        outcomes = [hook._should_fire(3, state, "claude") for _ in range(7)]
         self.assertEqual(outcomes, [False, False, True, False, False, True, False])
 
-    def test_codex_daily_fires_once_per_day(self) -> None:
+    def test_daily_is_tracked_per_host(self) -> None:
         state: dict = {}
-        self.assertTrue(codex_notify._should_fire("daily", state))
-        self.assertFalse(codex_notify._should_fire("daily", state))
+        self.assertTrue(hook._should_fire("daily", state, "claude"))
+        self.assertTrue(hook._should_fire("daily", state, "codex"))
+        self.assertFalse(hook._should_fire("daily", state, "codex"))
 
-    def test_codex_n_mode_fires_every_n(self) -> None:
-        state: dict = {}
-        outcomes = [codex_notify._should_fire(2, state) for _ in range(5)]
-        self.assertEqual(outcomes, [False, True, False, True, False])
+
+class LastShownStoryTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        patcher = mock.patch("wonder.storage.app_data_dir", return_value=self.data)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_app_gets_the_whole_story_the_hook_showed(self) -> None:
+        today = _dt.date.today().isoformat()
+        body = "long " * 200 + "ending"
+        stories = {
+            category: {
+                "category": category, "title": "A title", "body": body, "source": "Somewhere",
+                "url": "https://example.com/", "fetched_at": today, "origin": "live",
+            }
+            for category in ("funny", "heartwarming", "weird", "inspiring")
+        }
+        for cache in ({}, {today: stories}):
+            with self.subTest(cached=bool(cache)):
+                (self.data / "cache.json").write_text(json.dumps(cache))
+                (self.data / "hook_state.json").unlink(missing_ok=True)
+                message = hook.wonder_message("claude", {})
+                story = skill_config.last_shown_story()
+                self.assertEqual(message, wonder_picker.format_system_message(story))
+                self.assertEqual(len(message.splitlines()), 3)
+                self.assertEqual(story["fetched_at"], today)
+                if cache:
+                    self.assertEqual(story["body"], body)
+                self.assertIsNone(hook.wonder_message("claude", {}))
+                self.assertEqual(skill_config.last_shown_story(), story)
+
+    def test_missing_older_or_corrupt_state_means_no_story(self) -> None:
+        self.assertIsNone(skill_config.last_shown_story())
+        older = {"call_count": 3, "last_shown_date": "2026-12-01"}
+        partial = {"last_story": {"category": "funny", "title": "t", "body": 5}}
+        for content in ("{broken", "[]", json.dumps(older), json.dumps(partial), '{"last_story": "text"}'):
+            with self.subTest(content=content):
+                (self.data / "hook_state.json").write_text(content)
+                self.assertIsNone(skill_config.last_shown_story())
 
 
 class CadenceCliTest(unittest.TestCase):

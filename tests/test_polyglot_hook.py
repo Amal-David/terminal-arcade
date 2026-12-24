@@ -12,10 +12,11 @@ from unittest.mock import patch
 
 import polyglot.skill.config as polyglot_config
 import polyglot.storage as polyglot_storage
+from polyglot.data.pairs import load_pair
 from polyglot.skill.phrase_picker import (
-    RECENT_WINDOW,
     pick_phrase,
-    select_phrase_index,
+    recall_cards,
+    record_recall,
     total_phrase_count,
 )
 
@@ -45,31 +46,49 @@ def _with_isolated_state(test_method):
     return wrapper
 
 
-class PhrasePickerVarietyTests(unittest.TestCase):
-    def test_unseen_phrases_picked_before_repeats(self) -> None:
-        phrases = list(range(5))  # length is what matters
-        shown_counts = {"0": 2, "1": 1, "2": 0, "3": 0, "4": 0}
-        recent = []
-        idx = select_phrase_index(phrases, shown_counts, recent)
-        self.assertIn(idx, {2, 3, 4})
+class PhraseReturnTests(unittest.TestCase):
+    @_with_isolated_state
+    def test_phrases_return_after_growing_gaps_in_at_most_one_display_in_three(self) -> None:
+        shown_at: dict[str, list[int]] = {}
+        repeats = []
+        for now in range(1, 151):
+            times = shown_at.setdefault(pick_phrase("en-es")["target"], [])
+            if times:
+                repeats.append(now)
+            times.append(now)
 
-    def test_recent_phrases_deprioritized(self) -> None:
-        phrases = list(range(5))
-        shown_counts: dict[str, int] = {}
-        recent = [0, 1, 2]
-        seen_outside_recent = 0
-        for _ in range(40):
-            idx = select_phrase_index(phrases, shown_counts, recent)
-            if idx in (3, 4):
-                seen_outside_recent += 1
-        self.assertGreater(seen_outside_recent, 30)
+        self.assertGreater(len(repeats), 40)
+        self.assertTrue(all(b - a >= 3 for a, b in zip(repeats, repeats[1:])))
+        full = [t for t in shown_at.values() if len(t) == 4]
+        self.assertGreater(len(full), 10)
+        for times in full:
+            for gap, interval in zip((b - a for a, b in zip(times, times[1:])), (5, 20, 60)):
+                self.assertGreaterEqual(gap, interval)
+                self.assertLessEqual(gap, interval * 2)
 
-    def test_recent_window_constant_is_finite(self) -> None:
-        self.assertGreaterEqual(RECENT_WINDOW, 10)
+    @_with_isolated_state
+    def test_every_phrase_is_seen_then_the_longest_waiting_comes_back(self) -> None:
+        total = total_phrase_count("en-es")
+        order = [pick_phrase("en-es")["target"] for _ in range(total * 3)]
+        self.assertEqual(len(set(order[: total * 2])), total)
+        # With nothing new left, no phrase is stuck behind the ones in rotation.
+        self.assertGreater(len(set(order[total * 2 :])), total // 2)
 
-    def test_select_phrase_index_rejects_empty_phrases(self) -> None:
-        with self.assertRaises(ValueError):
-            select_phrase_index([], {}, [])
+    @_with_isolated_state
+    def test_missed_phrase_comes_back_before_other_due_phrases(self) -> None:
+        for _ in range(60):
+            pick_phrase("en-es")
+        missed = recall_cards(load_pair("en-es"), 5)[0][-1].target
+        record_recall("en-es", missed, knew=False)
+        self.assertIn(missed, [pick_phrase("en-es")["target"] for _ in range(3)])
+
+    @_with_isolated_state
+    def test_known_phrase_is_not_shown_again_at_once(self) -> None:
+        for _ in range(12):
+            pick_phrase("en-es")
+        known = recall_cards(load_pair("en-es"), 5)[0][0].target
+        record_recall("en-es", known, knew=True)
+        self.assertNotIn(known, [pick_phrase("en-es")["target"] for _ in range(4)])
 
 
 class HookEndToEndTests(unittest.TestCase):
@@ -89,29 +108,45 @@ class HookEndToEndTests(unittest.TestCase):
         self.assertEqual(result["unique_shown"], 1)
 
     @_with_isolated_state
-    def test_pick_phrase_increments_shown_counts(self) -> None:
-        polyglot_storage.set_active_pair_id("en-es")
-        for _ in range(3):
-            pick_phrase()
-        state = polyglot_config.load_hook_state()
-        self.assertEqual(state["total_phrases_shown"], 3)
-        self.assertEqual(sum(state["shown_counts"].values()), 3)
+    def test_switching_pair_and_back_keeps_progress(self) -> None:
+        for _ in range(4):
+            pick_phrase("en-es")
+        before = polyglot_config.load_hook_state()["pairs"]["en-es"]
+        self.assertEqual(before["shown"], 4)
+        self.assertEqual(pick_phrase("en-ja")["unique_shown"], 1)
+        self.assertEqual(polyglot_config.load_hook_state()["pairs"]["en-es"], before)
+        self.assertEqual(pick_phrase("en-es")["unique_shown"], 5)
 
     @_with_isolated_state
-    def test_switching_pair_resets_history(self) -> None:
-        polyglot_storage.set_active_pair_id("en-es")
-        for _ in range(4):
-            pick_phrase()
-        state_a = polyglot_config.load_hook_state()
-        self.assertEqual(state_a["total_phrases_shown"], 4)
+    def test_history_from_older_versions_moves_to_its_own_pair(self) -> None:
+        phrases = load_pair("en-es").phrases
+        polyglot_config.HOOK_STATE_FILE.write_text(json.dumps({
+            "call_count": 40, "codex_turn_count": 2, "last_phrase_idx": 3,
+            "shown_counts": {"0": 2, "3": 1, "9999": 1, "x": 1}, "recent_indices": [0, 0, 3],
+            "active_pair_id": "en-es", "total_phrases_shown": 3,
+        }))
+        pick_phrase("en-ja")
+        state = polyglot_config.load_hook_state()
+        self.assertEqual(state["call_count"], 40)
+        self.assertEqual(set(state), {"call_count", "codex_turn_count", "pairs"})
+        self.assertEqual(
+            set(state["pairs"]["en-es"]["phrases"]), {phrases[0].target, phrases[3].target}
+        )
+        self.assertEqual(pick_phrase("en-es")["unique_shown"], 3)
 
-        polyglot_storage.set_active_pair_id("en-ja")
-        result = pick_phrase()
-        self.assertEqual(result["pair_id"], "en-ja")
-        state_b = polyglot_config.load_hook_state()
-        # New pair → history is freshly reset and only the latest pick counts.
-        self.assertEqual(state_b["total_phrases_shown"], 1)
-        self.assertEqual(state_b["active_pair_id"], "en-ja")
+    @_with_isolated_state
+    def test_malformed_progress_does_not_silence_the_hook(self) -> None:
+        good = load_pair("en-es").phrases[0].target
+        for pairs in (
+            7,
+            {"en-es": []},
+            {"en-es": {"shown": "x", "last_repeat": None, "phrases": [1]}},
+            {"en-es": {"shown": 9, "phrases": {good: [1, 5], "a": 3, "b": [None, 1], "c": [1]}}},
+        ):
+            with self.subTest(pairs=pairs):
+                polyglot_config.HOOK_STATE_FILE.write_text(json.dumps({"pairs": pairs}))
+                self.assertIsNotNone(pick_phrase("en-es"))
+        self.assertIn(good, polyglot_config.load_hook_state()["pairs"]["en-es"]["phrases"])
 
     @_with_isolated_state
     def test_total_phrase_count_matches_pair_data(self) -> None:

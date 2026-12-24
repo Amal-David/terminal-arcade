@@ -1,31 +1,17 @@
 #!/usr/bin/env python3
-"""PostToolUse hook for Claude Code — shows a language phrase every Nth tool call.
+"""Ambient hook — shows a language phrase every Nth Claude tool call or Codex turn.
 
-Reads the active language pair from polyglot's config and picks a phrase from
-that pair's content (alphabet, vocab, sentences). When the active pair changes,
-the picker history resets so variety starts fresh for the new language.
+Runs as a PostToolUse hook in Claude Code and a Stop hook in Codex. Reads the
+active language pair from polyglot's config and picks a phrase from that pair's
+content (alphabet, vocab, sentences). Progress is kept for each pair.
 
-Install via polyglot's TUI installer, or manually add to ~/.claude/settings.json:
-{
-  "hooks": {
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 /path/to/terminal-arcade/polyglot/skill/hook.py",
-            "timeout": 5
-          }
-        ]
-      }
-    ]
-  }
-}
+Install via polyglot's TUI, or with:
+
+    python3 -m polyglot.skill.installer install --pair en-es
 """
 
 from __future__ import annotations
 
-import json
 import os
 import random
 import sys
@@ -35,58 +21,46 @@ PROJECT_ROOT = str(Path(__file__).resolve().parents[2])
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from polyglot.skill.phrase_picker import (  # noqa: E402,F401
-    RECENT_WINDOW,
-    format_phrase_message,
-    pick_phrase,
-    select_phrase_index,
-    total_phrase_count,
-)
+from terminal_arcade.ambient import count_event, run_hook  # noqa: E402
 
 
-def main() -> None:
+def phrase_message(host: str, payload: dict) -> str | None:
+    from polyglot.skill.config import (
+        get_active_pair_id,
+        get_cadence,
+        get_codex_cadence,
+        update_hook_state,
+    )
+    from polyglot.skill.phrase_picker import (
+        format_phrase_message,
+        pick_phrase,
+        total_phrase_count,
+    )
+
     # Opt-in deterministic picks for scripted demo recordings.
     seed = os.environ.get("POLYGLOT_HOOK_SEED")
     if seed:
         random.seed(seed)
 
-    try:
-        json.load(sys.stdin)
-    except (json.JSONDecodeError, Exception):
-        pass
-
-    from polyglot.skill.config import (
-        get_active_pair_id,
-        get_cadence,
-        update_hook_state,
-    )
-
-    def increment_call(state: dict) -> int:
-        call_count = state.get("call_count", 0) + 1
-        state["call_count"] = call_count
-        return call_count
-
-    call_count = update_hook_state(increment_call)
+    codex = host == "codex"
+    count = update_hook_state(lambda state: count_event(state, host))
 
     pair_id = get_active_pair_id()
     if not pair_id:
-        print(json.dumps({}))
-        return
+        return None
 
-    cadence = get_cadence()
-    if cadence <= 0 or call_count % cadence != 0:
-        print(json.dumps({}))
-        return
+    cadence = get_codex_cadence() if codex else get_cadence()
+    if cadence <= 0 or count % cadence != 0:
+        return None
 
     phrase = pick_phrase(pair_id)
     if not phrase:
-        print(json.dumps({}))
-        return
+        return None
+    return format_phrase_message(phrase, total_phrase_count(pair_id), phrase["pair_label"])
 
-    message = format_phrase_message(
-        phrase, total_phrase_count(pair_id), phrase["pair_label"]
-    )
-    print(json.dumps({"systemMessage": message}))
+
+def main() -> None:
+    run_hook(phrase_message)
 
 
 if __name__ == "__main__":

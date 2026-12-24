@@ -5,10 +5,10 @@ from __future__ import annotations
 import curses
 import sys
 
-from polyglot.data.content_loader import ALL_PAIRS
-from polyglot.screens.grid import open_grid
+from polyglot.data.content_loader import get_pair
 from polyglot.screens.installer_screen import run_install_flow
 from polyglot.screens.pair_detail import open_detail
+from polyglot.screens.pair_list import open_pair_list
 
 
 def _run_cadence_outside_curses() -> None:
@@ -47,47 +47,27 @@ def _run_cadence_outside_curses() -> None:
         pass
 
 
-def _curses_main(stdscr) -> str | None:
-    initial = 0
-    status_line = ""
+def _curses_main(stdscr, pair_id: str | None, query: str) -> tuple[str, str | None, str]:
     while True:
-        action, idx = open_grid(stdscr, initial=initial, status_line=status_line)
-        status_line = ""
-        if action == "quit":
-            return None
-        pair = ALL_PAIRS[idx]
-        initial = idx
-        if action == "install":
-            return f"install:{pair.id}"
-        if action == "cadence":
-            return f"cadence:{pair.id}"
+        action, pair_id, query = open_pair_list(stdscr, pair_id, query)
         if action == "open":
-            sub_action = open_detail(stdscr, pair)
-            if sub_action == "install":
-                return f"install:{pair.id}"
-            if sub_action == "cadence":
-                return f"cadence:{pair.id}"
-            if sub_action == "print":
-                return f"print:{pair.id}"
+            action = open_detail(stdscr, get_pair(pair_id))
+        if action != "back":
+            return action, pair_id, query
 
 
 def run() -> None:
     """Entry point — wrap curses, dispatch out-of-curses install/cadence flows."""
+    pair_id, query = None, ""
     while True:
         try:
-            command = curses.wrapper(_curses_main)
-            if not command:
+            action, pair_id, query = curses.wrapper(_curses_main, pair_id, query)
+            if action == "quit":
                 return
-
-            verb, _, pair_id = command.partition(":")
-            pair = next((p for p in ALL_PAIRS if p.id == pair_id), None)
-
-            if verb == "install" and pair:
-                run_install_flow(pair, print_only=False)
-            elif verb == "print" and pair:
-                run_install_flow(pair, print_only=True)
-            elif verb == "cadence":
+            if action == "cadence":
                 _run_cadence_outside_curses()
+            else:
+                run_install_flow(get_pair(pair_id), print_only=action == "print")
         except KeyboardInterrupt:
             return
 

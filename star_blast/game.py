@@ -269,7 +269,7 @@ class GameState:
     player_invuln: int = 0
     shot_cooldown: int = 0
     fire_hold_frames: int = 0
-    autofire_enabled: bool = False
+    autofire_enabled: bool = True
     bullets: list[Bullet] = field(default_factory=list)
     enemy_bullets: list[Bullet] = field(default_factory=list)
     enemies: list[Enemy] = field(default_factory=list)
@@ -858,7 +858,7 @@ def render_title(stdscr, state: GameState, height: int, width: int, has_color: b
     safe_addstr(stdscr, y, max(0, (width - len(hazard_line)) // 2), hazard_line, dim_attr)
     y += 2
 
-    gameplay_hint = "In game: A/D or ←/→ move   HOLD SPACE fire   F autofire   P pause"
+    gameplay_hint = "In game: A/D or ←/→ move   SPACE fire   F autofire on/off   P pause"
     safe_addstr(stdscr, y, max(0, (width - len(gameplay_hint)) // 2), gameplay_hint, dim_attr)
 
     controls = "A/D or ←/→ change mode   SPACE or ENTER launch   Q or Esc quit"
@@ -1029,7 +1029,6 @@ def main(stdscr) -> None:
 
             action = handle_input(stdscr, state, field_w, field_h, audio)
             if action == "quit":
-                record_high_score(state)
                 break
 
             update(state, field_w, field_h, rng, audio)
@@ -1041,6 +1040,7 @@ def main(stdscr) -> None:
     finally:
         audio.stop()
 
+        record_high_score(state)
         if state.high_score_dirty:
             save_scores(
                 {

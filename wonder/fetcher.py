@@ -132,6 +132,8 @@ def _from_rss(category: str, url: str, source: str, timeout: int, exclude_titles
         # WordPress ends each description with a "The post ... appeared first on ..." paragraph.
         excerpt = (item.findtext("description") or "").split("<p>The post <a ")[0]
         body = _plain_text(excerpt[:4000]).replace(" […]", "…")
+        if title.replace("’", "'").lower().startswith("what we're reading"):
+            continue
         if title and body and title not in exclude_titles:
             stories.append((title, body, (item.findtext("link") or "").strip()))
     if not stories:

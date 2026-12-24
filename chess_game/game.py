@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import Future, ThreadPoolExecutor
 import curses
 from dataclasses import dataclass, field
 import random
@@ -12,6 +13,8 @@ from terminal_arcade.ui import prepare_screen, safe_addstr
 from .core import (
     DIFFICULTIES,
     Position,
+    SearchContext,
+    apply_move,
     game_outcome,
     generate_legal_moves,
     legal_move_from_text,
@@ -22,12 +25,17 @@ from .core import (
 from .storage import load_stats, save_stats
 
 
-MIN_WIDTH = 108
-MIN_HEIGHT = 48
+MIN_WIDTH = 80
+MIN_HEIGHT = 24
+LARGE_WIDTH = 108
+LARGE_HEIGHT = 48
 SQUARE_W = 12
 SQUARE_H = 5
+COMPACT_SQUARE_W = 5
+COMPACT_SQUARE_H = 2
 SPRITE_W = 10
 ENGINE_THINK_DELAY = 0.75
+ENGINE_POOL = ThreadPoolExecutor(max_workers=1)
 LOG_PANEL_W = 28
 TITLE_ART = [
     "  ██████╗██╗  ██╗███████╗███████╗███████╗",
@@ -95,7 +103,6 @@ class GameState:
     message: str = ""
     result_text: str = ""
     running: bool = True
-    thinking: bool = False
     stats_recorded: bool = False
     engine_rng: random.Random = field(default_factory=lambda: random.Random(7))
     human_color: bool = True
@@ -105,7 +112,12 @@ class GameState:
     selected_square: tuple[int, int] | None = None
     move_log: list[str] = field(default_factory=list)
     engine_move_due_at: float | None = None
-    pending_engine_reply_ply: int | None = None
+    engine_search: Future | None = None
+    engine_context: SearchContext | None = None
+
+    @property
+    def thinking(self) -> bool:
+        return self.engine_move_due_at is not None
 
 
 def append_log(state: GameState, text: str) -> None:
@@ -141,7 +153,18 @@ def outcome_text(state: GameState) -> str:
     return reason
 
 
+def cancel_engine_turn(state: GameState) -> None:
+    """Forget the pending reply and stop a search that is still running."""
+    if state.engine_context is not None:
+        # An expired deadline makes the worker give up at its next node.
+        state.engine_context.deadline = 0.0
+    state.engine_context = None
+    state.engine_search = None
+    state.engine_move_due_at = None
+
+
 def apply_outcome(state: GameState, winner: str, reason: str) -> None:
+    cancel_engine_turn(state)
     state.screen = "gameover"
     state.result_text = f"{reason}."
     append_log(state, state.result_text)
@@ -169,15 +192,13 @@ def start_new_game(state: GameState) -> None:
     state.input_buffer = ""
     state.message = "Move the cursor, select a piece, then choose a destination."
     state.result_text = ""
-    state.thinking = False
+    cancel_engine_turn(state)
     state.stats_recorded = False
     state.last_move_time = time.perf_counter()
     state.cursor_row = 6
     state.cursor_col = 4
     state.selected_square = None
     state.move_log = [f"New game: {DIFFICULTIES[state.difficulty_key].label}"]
-    state.engine_move_due_at = None
-    state.pending_engine_reply_ply = None
     state.stats["last_difficulty"] = state.difficulty_key
     save_stats(state.stats)
 
@@ -286,7 +307,7 @@ def render_title(stdscr, state: GameState, has_color: bool) -> None:
         safe_addstr(stdscr, y, max(0, (width - len(line)) // 2), line, title_attr)
         y += 1
 
-    description = "Play White against the built-in engine on a big pixel board."
+    description = "Play White against the built-in engine."
     safe_addstr(stdscr, y + 1, max(0, (width - len(description)) // 2), description, hint_attr)
 
     difficulty = DIFFICULTIES[state.difficulty_key]
@@ -310,9 +331,36 @@ def render_title(stdscr, state: GameState, has_color: bool) -> None:
     stdscr.refresh()
 
 
+def draw_compact_square(
+    stdscr,
+    y: int,
+    x: int,
+    fill: str,
+    piece: str,
+    attr: int,
+    piece_attr: int,
+    *,
+    cursor: bool,
+    selected: bool,
+    target: bool,
+    last_move: bool,
+) -> None:
+    """Draw one square so that every state is also readable without colour."""
+    top = "<>" if selected else "[]" if cursor else fill * 2
+    bottom = "[]" if cursor else "<>" if selected else fill * 2
+    middle = f" {piece} " if piece != "." else fill * 3
+    base = "▁" if last_move else fill
+    safe_addstr(stdscr, y, x, top[0] + middle + top[1], attr)
+    safe_addstr(stdscr, y + 1, x, bottom[0] + base + ("◆" if target else base) + base + bottom[1], attr)
+    if piece != ".":
+        safe_addstr(stdscr, y, x + 1, middle, piece_attr)
+
+
 def render_board(stdscr, state: GameState, has_color: bool) -> None:
     stdscr.erase()
     height, width = stdscr.getmaxyx()
+    large = width >= LARGE_WIDTH and height >= LARGE_HEIGHT
+    square_w, square_h = (SQUARE_W, SQUARE_H) if large else (COMPACT_SQUARE_W, COMPACT_SQUARE_H)
     accent_attr = curses.color_pair(1) | curses.A_BOLD if has_color else curses.A_BOLD
     success_attr = curses.color_pair(3) | curses.A_BOLD if has_color else curses.A_BOLD
     danger_attr = curses.color_pair(6) | curses.A_BOLD if has_color else curses.A_BOLD
@@ -323,18 +371,20 @@ def render_board(stdscr, state: GameState, has_color: bool) -> None:
     white_piece_attr = curses.color_pair(7) | curses.A_BOLD if has_color else curses.A_BOLD
     black_piece_attr = curses.color_pair(8) | curses.A_BOLD if has_color else curses.A_BOLD
 
-    board_w = 8 * SQUARE_W
-    board_h = 8 * SQUARE_H
-    show_log = width >= 138
+    board_w = 8 * square_w
+    board_h = 8 * square_h
+    show_log = width >= 138 or not large
     total_w = 3 + board_w + 3 + (LOG_PANEL_W + 3 if show_log else 0)
     origin_x = max(1, (width - total_w) // 2)
     board_x = origin_x + 3
-    file_label_y = 3
-    board_y = 4
+    board_y = 4 if large else 3
+    file_label_y = board_y - 1
     destinations = legal_destinations_for_selection(state)
     side = "White" if state.position.white_to_move else "Black"
     difficulty = DIFFICULTIES[state.difficulty_key]
-    last_move = state.position.history[-1].move.uci if state.position.history else "--"
+    last = state.position.history[-1].move if state.position.history else None
+    last_move = last.uci if last else "--"
+    last_squares = {(last.from_row, last.from_col), (last.to_row, last.to_col)} if last else set()
     cursor_square = square_name(state.cursor_row, state.cursor_col)
     from_square = square_name(*state.selected_square) if state.selected_square else "--"
     hud = (
@@ -344,14 +394,14 @@ def render_board(stdscr, state: GameState, has_color: bool) -> None:
     safe_addstr(stdscr, 1, max(1, (width - len(hud)) // 2), hud, accent_attr)
 
     for col, file_name in enumerate("A B C D E F G H".split()):
-        safe_addstr(stdscr, file_label_y, board_x + col * SQUARE_W + SQUARE_W // 2, file_name, accent_attr)
+        safe_addstr(stdscr, file_label_y, board_x + col * square_w + square_w // 2, file_name, accent_attr)
     for row in range(8):
         rank_label = str(8 - row)
-        square_y = board_y + row * SQUARE_H
-        rank_y = square_y + SQUARE_H // 2
+        square_y = board_y + row * square_h
+        rank_y = square_y + (SQUARE_H // 2 if large else 0)
         safe_addstr(stdscr, rank_y, origin_x, rank_label, accent_attr)
         for col in range(8):
-            square_x = board_x + col * SQUARE_W
+            square_x = board_x + col * square_w
             attr = box_attr
             if state.selected_square == (row, col):
                 attr = selected_attr
@@ -360,10 +410,26 @@ def render_board(stdscr, state: GameState, has_color: bool) -> None:
             elif (row, col) in destinations:
                 attr = target_attr
 
+            piece = state.position.board[row][col]
+            if not large:
+                draw_compact_square(
+                    stdscr,
+                    square_y,
+                    square_x,
+                    square_fill(row, col),
+                    piece,
+                    attr,
+                    curses.A_REVERSE | curses.A_BOLD if piece.isupper() else accent_attr,
+                    cursor=(state.cursor_row, state.cursor_col) == (row, col),
+                    selected=state.selected_square == (row, col),
+                    target=(row, col) in destinations,
+                    last_move=(row, col) in last_squares,
+                )
+                continue
+
             for line in range(SQUARE_H):
                 safe_addstr(stdscr, square_y + line, square_x, square_fill(row, col) * SQUARE_W, attr)
 
-            piece = state.position.board[row][col]
             if piece != ".":
                 piece_attr = white_piece_attr if piece.isupper() else black_piece_attr
                 if attr in (cursor_attr, selected_attr):
@@ -375,7 +441,7 @@ def render_board(stdscr, state: GameState, has_color: bool) -> None:
                 safe_addstr(stdscr, square_y + 2, square_x + SQUARE_W // 2, "◆", target_attr)
         safe_addstr(stdscr, rank_y, board_x + board_w + 2, rank_label, accent_attr)
     for col, file_name in enumerate("A B C D E F G H".split()):
-        safe_addstr(stdscr, board_y + board_h, board_x + col * SQUARE_W + SQUARE_W // 2, file_name, accent_attr)
+        safe_addstr(stdscr, board_y + board_h, board_x + col * square_w + square_w // 2, file_name, accent_attr)
 
     if show_log:
         log_x = board_x + board_w + 5
@@ -402,6 +468,8 @@ def render_board(stdscr, state: GameState, has_color: bool) -> None:
     elif state.input_buffer:
         controls = f"> {state.input_buffer}   Enter play   Backspace delete   Esc quit"
         controls_attr = accent_attr
+    elif not large:
+        controls = "Arrows+Space or type e2e4   X cancel   undo, new, resign   Q/Esc quit"
     else:
         controls = "Arrows move   Space/Enter select   X/Backspace cancel   type e2e4, undo, new or resign   Q/Esc quit"
     safe_addstr(stdscr, bottom_y + 1, max(1, (width - len(controls)) // 2), controls, controls_attr)
@@ -443,8 +511,7 @@ def process_command(state: GameState, command: str) -> None:
         state.screen = "playing"
         state.result_text = ""
         state.stats_recorded = False
-        state.engine_move_due_at = None
-        state.pending_engine_reply_ply = None
+        cancel_engine_turn(state)
         clear_selection(state)
         return
 
@@ -460,8 +527,6 @@ def process_command(state: GameState, command: str) -> None:
         state.message = "Illegal or unknown move. Use UCI like e2e4 or e7e8q."
         return
 
-    from .core import apply_move
-
     apply_move(state.position, move)
     clear_selection(state)
     state.message = f"You played {move.uci}."
@@ -472,8 +537,6 @@ def process_command(state: GameState, command: str) -> None:
         winner, reason = outcome
         apply_outcome(state, winner, reason)
     elif not state.position.white_to_move:
-        state.thinking = True
-        state.pending_engine_reply_ply = len(state.position.history)
         state.engine_move_due_at = time.perf_counter() + ENGINE_THINK_DELAY
 
 
@@ -554,40 +617,27 @@ def handle_playing_input(stdscr, state: GameState) -> None:
 
 
 def drive_engine_turn(state: GameState) -> None:
-    if state.screen != "playing":
-        return
-    if state.position.white_to_move:
-        state.thinking = False
-        state.engine_move_due_at = None
-        state.pending_engine_reply_ply = None
-        return
-    if state.pending_engine_reply_ply is None:
-        state.thinking = False
-        state.engine_move_due_at = None
-        return
-    if state.pending_engine_reply_ply != len(state.position.history):
-        state.thinking = False
-        state.engine_move_due_at = None
-        state.pending_engine_reply_ply = None
-        return
-    now = time.perf_counter()
     if state.engine_move_due_at is None:
-        state.engine_move_due_at = now + ENGINE_THINK_DELAY
-        state.thinking = True
+        return
+    if state.engine_search is None:
+        difficulty = DIFFICULTIES[state.difficulty_key]
+        state.engine_context = SearchContext(
+            difficulty=difficulty,
+            deadline=state.engine_move_due_at + difficulty.time_limit,
+            node_limit=difficulty.node_limit,
+        )
+        # The board keeps drawing and accepting undo, so the worker needs its own copy.
+        state.engine_search = ENGINE_POOL.submit(
+            search_best_move, state.position.clone(), state.difficulty_key, state.engine_rng, state.engine_context
+        )
         state.message = "Engine is thinking..."
         return
-    if now < state.engine_move_due_at:
-        state.thinking = True
-        state.message = "Engine is thinking..."
+    if time.perf_counter() < state.engine_move_due_at or not state.engine_search.done():
         return
-    state.thinking = True
-    move = search_best_move(state.position, state.difficulty_key, rng=state.engine_rng)
-    from .core import apply_move
 
+    move = state.engine_search.result()
+    cancel_engine_turn(state)
     apply_move(state.position, move)
-    state.thinking = False
-    state.engine_move_due_at = None
-    state.pending_engine_reply_ply = None
     state.message = f"Engine played {move.uci}."
     append_log(state, f"Engine: {move.uci}")
     outcome = game_outcome(state.position)
@@ -608,25 +658,27 @@ def main(stdscr) -> None:
         state.difficulty_key = last_difficulty
     state.message = f"Starting on {DIFFICULTIES[state.difficulty_key].label}."
 
-    while state.running:
-        # The input handlers drop this to 0 after the first key of a burst.
-        stdscr.timeout(100)
-        height, width = stdscr.getmaxyx()
-        if height < MIN_HEIGHT or width < MIN_WIDTH:
-            render_small_terminal(stdscr, height, width)
-            key = stdscr.getch()
-            if key in (ord("q"), ord("Q"), 27):
-                break
-            continue
+    try:
+        while state.running:
+            # The input handlers drop this to 0 after the first key of a burst.
+            stdscr.timeout(100)
+            height, width = stdscr.getmaxyx()
+            if height < MIN_HEIGHT or width < MIN_WIDTH:
+                render_small_terminal(stdscr, height, width)
+                key = stdscr.getch()
+                if key in (ord("q"), ord("Q"), 27):
+                    break
+                continue
 
-        if state.screen == "title":
-            render_title(stdscr, state, has_color)
-            handle_title_input(stdscr, state)
-        else:
-            render_board(stdscr, state, has_color)
-            handle_playing_input(stdscr, state)
-            if state.running and state.screen == "playing" and not state.position.white_to_move:
+            if state.screen == "title":
+                render_title(stdscr, state, has_color)
+                handle_title_input(stdscr, state)
+            else:
+                render_board(stdscr, state, has_color)
+                handle_playing_input(stdscr, state)
                 drive_engine_turn(state)
+    finally:
+        cancel_engine_turn(state)
 
 
 def run() -> None:

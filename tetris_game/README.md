@@ -1,6 +1,6 @@
 # Tetris
 
-Classic endless Tetris for the terminal arcade with one next-piece preview, standard wall kicks, level-based speed-up, and persistent high scores.
+Classic endless Tetris for the terminal arcade with hold, a ghost piece, three next-piece previews, standard wall kicks, level-based speed-up, and persistent high scores.
 
 ![Gameplay](../assets/screenshots/tetris_gameplay.png)
 
@@ -21,10 +21,11 @@ tetris
 |---|---|
 | `Left` / `A` | Move left |
 | `Right` / `D` | Move right |
-| `Down` / `S` | Soft drop |
-| `Space` | Hard drop |
+| `Down` / `S` | Soft drop (does not lock) |
+| `Space` | Hard drop and lock |
 | `Up` / `X` | Rotate clockwise |
 | `Z` | Rotate counterclockwise |
+| `C` | Hold / swap, once per piece |
 | `P` | Pause / Resume |
 | `Enter` / `Space` | Start / Restart |
 | `Q` / `Esc` | Quit |
@@ -33,7 +34,10 @@ tetris
 
 - Endless marathon on a `10x20` board
 - Standard 7-bag randomizer
-- One next-piece preview
+- Fits an `80x24` terminal (minimum `72x24`)
+- Three next-piece previews, one hold slot, and a ghost (`░░`) showing where the piece will land
+- A landed piece locks after about half a second; each move or rotation restarts that delay, up to 15 times per piece
+- Holding `Down` stops at the next piece; release it and press again to keep dropping
 - Standard wall kicks
 - Level increases every 10 cleared lines
 - Top-out ends the run

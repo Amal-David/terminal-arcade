@@ -21,7 +21,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from terminal_arcade.platform import atomic_write_json, locked_json_update  # noqa: E402
+from terminal_arcade.platform import locked_json_update  # noqa: E402
 from wonder.storage import data_dir, load_config  # noqa: E402
 
 DEFAULT_CADENCE = "daily"
@@ -42,24 +42,20 @@ def _state_path() -> Path:
     return data_dir() / HOOK_STATE_FILE
 
 
-def load_hook_state() -> dict:
-    try:
-        return json.loads(_state_path().read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return {}
-
-
-def save_hook_state(state: dict) -> None:
-    path = _state_path()
-    try:
-        atomic_write_json(path, state)
-    except OSError:
-        pass
-
-
 def update_hook_state(update):
     """Run a hook-state read/modify/write transaction under an exclusive lock."""
     return locked_json_update(_state_path(), DEFAULT_HOOK_STATE, update, indent=None)
+
+
+def last_shown_story() -> dict | None:
+    """Return the story a hook showed last, if there is a usable one."""
+    try:
+        story = json.loads(_state_path().read_text(encoding="utf-8"))["last_story"]
+        fields = [story[key] for key in ("category", "title", "body", "source", "fetched_at")]
+        fields.append(story["url"] or "")
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return story if all(isinstance(field, str) for field in fields) else None
 
 
 def _normalize_cadence(value, default):

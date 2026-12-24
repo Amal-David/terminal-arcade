@@ -19,6 +19,7 @@ from chess_game.core import (
     negamax,
     position_key,
     parse_move,
+    quiescence,
     search_best_move,
 )
 from chess_game.game import (
@@ -106,6 +107,22 @@ class ChessEngineTests(unittest.TestCase):
         self.assertGreater(DIFFICULTIES["easy"].randomness, 0)
         self.assertEqual(0, DIFFICULTIES["hard"].randomness)
 
+    def test_quiescence_sees_a_mating_capture(self) -> None:
+        """Being checkmated is the worst score for Black too, so White takes the mate."""
+        position = Position()
+        for text in "e2e4 e7e5 d1h5 b8c6 f1c4 g8f6".split():
+            apply_move(position, legal_move_from_text(position, text))
+        context = SearchContext(DIFFICULTIES["hard"], deadline=float("inf"), node_limit=10_000)
+        score = quiescence(position, -200_000, 200_000, context, generate_legal_moves(position))
+        self.assertGreater(score, 90_000)
+
+    def test_search_generates_each_node_once(self) -> None:
+        """Repeating move generation per node is what used to cost the engine depth."""
+        context = SearchContext(DIFFICULTIES["medium"], deadline=float("inf"), node_limit=300)
+        with patch("chess_game.core.generate_legal_moves", side_effect=generate_legal_moves) as generate:
+            search_best_move(Position(), "medium", context=context)
+        self.assertLessEqual(generate.call_count, context.nodes + 1)
+
     def test_search_timeout_restores_position(self) -> None:
         position = Position()
         before_key = position_key(position)
@@ -137,6 +154,12 @@ class ChessStorageTests(unittest.TestCase):
 
 
 class ChessControlTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Starting or resigning a game saves stats to the player's own file.
+        patcher = patch("chess_game.game.save_stats")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_piece_sprite_draws_multi_line_pixel_piece(self) -> None:
         sprite = piece_sprite("Q")
         self.assertEqual(5, len(sprite))
@@ -188,7 +211,6 @@ class ChessControlTests(unittest.TestCase):
         self.assertFalse(state.position.white_to_move)
         self.assertEqual(["New game: Medium", "You: e2e4"], state.move_log)
         self.assertIsNotNone(state.engine_move_due_at)
-        self.assertEqual(1, state.pending_engine_reply_ply)
 
     def test_select_or_play_cursor_square_switches_to_another_piece(self) -> None:
         state = GameState()
@@ -283,7 +305,86 @@ class ChessControlTests(unittest.TestCase):
         process_command(state, "undo")
         self.assertIsNone(state.selected_square)
         self.assertIsNone(state.engine_move_due_at)
-        self.assertIsNone(state.pending_engine_reply_ply)
+
+    def finish_engine_turn(self, state: GameState) -> None:
+        state.engine_move_due_at = time.perf_counter()
+        drive_engine_turn(state)
+        state.engine_search.result(timeout=30)
+        drive_engine_turn(state)
+
+    def test_engine_uses_the_whole_wait_without_blocking_the_board(self) -> None:
+        """The reply may take the old wait plus the old budget, all of it searching."""
+        state = GameState()
+        state.difficulty_key = "hard"
+        start_new_game(state)
+        started = time.perf_counter()
+        process_command(state, "e2e4")
+        drive_engine_turn(state)
+        self.assertFalse(state.position.white_to_move)
+        allowed = ENGINE_THINK_DELAY + DIFFICULTIES["hard"].time_limit
+        self.assertAlmostEqual(started + allowed, state.engine_context.deadline, delta=0.2)
+        process_command(state, "new")
+
+    def test_undo_new_and_resign_stop_a_running_search(self) -> None:
+        for command in ("undo", "new", "resign"):
+            state = GameState()
+            state.difficulty_key = "hard"
+            start_new_game(state)
+            process_command(state, "e2e4")
+            drive_engine_turn(state)
+            search, context = state.engine_search, state.engine_context
+            process_command(state, command)
+            search.result(timeout=30)
+            self.assertLess(context.deadline, time.perf_counter(), command)
+            log = list(state.move_log)
+            board = position_key(state.position)
+            drive_engine_turn(state)
+            self.assertEqual(log, state.move_log, command)
+            self.assertEqual(board, position_key(state.position), command)
+            self.assertFalse(state.thinking, command)
+
+    def compact_screen(self, state: GameState) -> list[str]:
+        rows = [[" "] * 80 for _ in range(24)]
+
+        def addstr(y: int, x: int, text: str, _attr: int) -> None:
+            rows[y][x : x + len(text)] = text
+
+        stdscr = MagicMock(addstr=addstr)
+        stdscr.getmaxyx.return_value = (24, 80)
+        render_board(stdscr, state, False)
+        return ["".join(row) for row in rows]
+
+    def test_compact_board_is_readable_at_80x24_without_colour(self) -> None:
+        state = GameState()
+        start_new_game(state)
+        state.position = from_fen("4k3/8/8/3p4/8/8/4P3/4K3 b - - 0 1")
+        apply_move(state.position, legal_move_from_text(state.position, "d5d4"))
+        state.selected_square = (6, 4)
+        state.cursor_row, state.cursor_col = 4, 4
+        state.message, state.input_buffer = "the message", "e2e4"
+
+        rows = self.compact_screen(state)
+
+        def square(name: str) -> list[str]:
+            x, y = 4 + "abcdefgh".index(name[0]) * 5, 3 + (8 - int(name[1])) * 2
+            return [rows[y][x : x + 5], rows[y + 1][x : x + 5]]
+
+        self.assertEqual(["< P >", "<░░░>"], square("e2"))
+        self.assertEqual("[", square("e4")[0][0])
+        self.assertEqual("◆", square("e4")[1][2])
+        self.assertEqual("◆", square("e3")[1][2])
+        self.assertEqual(" p ", square("d4")[0][1:4])
+        self.assertEqual("▁", square("d5")[1][2])
+        self.assertNotEqual(square("a4"), square("b4"))
+        self.assertIn("8", rows[3][:4])
+        self.assertIn("H", rows[2])
+        for text in ("Turn White", "Last d5d4", "the message", "Your move", "> e2e4", "Esc quit"):
+            self.assertTrue(any(text in row for row in rows), text)
+
+    def test_compact_controls_are_not_cut_off(self) -> None:
+        state = GameState()
+        start_new_game(state)
+        self.assertTrue(any("Q/Esc quit" in row for row in self.compact_screen(state)))
 
     def test_drive_engine_turn_waits_before_moving(self) -> None:
         state = GameState()
@@ -299,29 +400,21 @@ class ChessControlTests(unittest.TestCase):
     def test_drive_engine_turn_logs_engine_move_after_delay(self) -> None:
         state = GameState()
         start_new_game(state)
-        move = legal_move_from_text(state.position, "e2e4")
-        self.assertIsNotNone(move)
-        apply_move(state.position, move)
-        state.move_log.append("You: e2e4")
-        state.thinking = True
-        state.pending_engine_reply_ply = len(state.position.history)
-        state.engine_move_due_at = time.perf_counter() - 0.01
+        process_command(state, "e2e4")
 
-        drive_engine_turn(state)
+        self.finish_engine_turn(state)
 
         self.assertTrue(state.position.white_to_move)
         self.assertFalse(state.thinking)
         self.assertIsNone(state.engine_move_due_at)
-        self.assertIsNone(state.pending_engine_reply_ply)
         self.assertTrue(state.move_log[-1].startswith("Engine: "))
 
     def test_engine_reply_cannot_fire_twice_for_one_human_move(self) -> None:
         state = GameState()
         start_new_game(state)
         process_command(state, "e2e4")
-        state.engine_move_due_at = time.perf_counter() - 0.01
 
-        drive_engine_turn(state)
+        self.finish_engine_turn(state)
         first_log = list(state.move_log)
         first_history_len = len(state.position.history)
         drive_engine_turn(state)
@@ -342,8 +435,7 @@ class ChessControlTests(unittest.TestCase):
 
             drive_engine_turn(state)
             self.assertFalse(state.position.white_to_move)
-            state.engine_move_due_at = time.perf_counter() - 0.01
-            drive_engine_turn(state)
+            self.finish_engine_turn(state)
             self.assertTrue(state.position.white_to_move)
 
         played = state.move_log[1:]

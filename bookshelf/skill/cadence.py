@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Configure how often the bookshelf hooks surface a quote.
 
-Both the Claude Code PostToolUse hook and the Codex turn-ended hook fire
+Both the Claude Code PostToolUse hook and the Codex Stop hook fire
 every Nth event. The default is 5. Common values are 5, 10, and 20 — flip
 between them with this CLI instead of hand-editing the config.
 
@@ -37,7 +37,7 @@ def _show(config: dict) -> None:
     claude = config.get(CLAUDE_KEY, 5)
     codex = config.get(CODEX_KEY, 5)
     print(f"Claude Code (PostToolUse):   every {claude} tool call{'s' if claude != 1 else ''}")
-    print(f"Codex (turn-ended):          every {codex} turn{'s' if codex != 1 else ''}")
+    print(f"Codex (Stop):                every {codex} turn{'s' if codex != 1 else ''}")
     print()
     print("Common values: 5 (default), 10, 20.  Set with:")
     print("  python3 -m bookshelf.skill.cadence 10           # Claude")

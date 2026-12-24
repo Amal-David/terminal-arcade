@@ -304,4 +304,4 @@ PHRASES: tuple[PhraseEntry, ...] = (
     PhraseEntry(source="I came, I saw, I conquered", target="Vēnī, vīdī, vīcī.", pronunciation="WAY-nee WEE-dee WEE-kee", category="sentence", subcategory="small_talk", note="Caesar to the Roman Senate, 47 BCE."),
     PhraseEntry(source="To err is human", target="Errāre hūmānum est.", pronunciation="er-RAH-reh hoo-MAH-noom est", category="sentence", subcategory="small_talk", note="Attributed to Seneca."),
 )
-PAIR = LanguagePair(id="en-la", source_lang="English", target_lang="Latin", source_code="en", target_code="la", target_native="Latina", script="Latin", flag="\U0001F3DB️", blurb="Rome's tongue, mother of the Romance languages, still alive in liturgy and science.", phrases=PHRASES)
+PAIR = LanguagePair(id="en-la", source_lang="English", target_lang="Latin", source_code="en", target_code="la", target_native="Latina", script="Latin", flag="\U0001F3DB", blurb="Rome's tongue, mother of the Romance languages, still alive in liturgy and science.", phrases=PHRASES)

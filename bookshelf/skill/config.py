@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
-from terminal_arcade.platform import app_data_dir, atomic_write_json, locked_json_update
+from terminal_arcade.platform import app_data_dir, locked_json_update
 
 # State lives in a durable location, not /tmp/
 APP_DIR_NAME = "bookshelf"
@@ -31,28 +30,21 @@ DEFAULT_HOOK_STATE = {
     "shown_counts": {},
     "recent_indices": [],
     "total_quotes_shown": 0,
+    "recent_quotes": [],
 }
-
-
-def load_hook_state() -> dict:
-    """Load hook state (call counter, shown history, etc.)."""
-    try:
-        return json.loads(HOOK_STATE_FILE.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return dict(DEFAULT_HOOK_STATE)
-
-
-def save_hook_state(state: dict) -> None:
-    """Save hook state."""
-    try:
-        atomic_write_json(HOOK_STATE_FILE, state, indent=None)
-    except OSError:
-        pass
 
 
 def update_hook_state(update):
     """Run a hook-state read/modify/write transaction under an exclusive lock."""
     return locked_json_update(HOOK_STATE_FILE, DEFAULT_HOOK_STATE, update, indent=None)
+
+
+def load_recent_quotes() -> list[dict]:
+    """Return the quotes the hook showed last, newest first."""
+    from bookshelf.storage import _load_json, valid_quotes
+
+    state = _load_json(HOOK_STATE_FILE.name, DEFAULT_HOOK_STATE, HOOK_STATE_FILE.parent)
+    return valid_quotes(state["recent_quotes"])[::-1]
 
 
 def get_cadence() -> int:
@@ -78,7 +70,7 @@ def is_context_matching_enabled() -> bool:
 
 
 def get_codex_cadence() -> int:
-    """Get the configured Codex quote cadence (every Nth turn-ended event)."""
+    """Get the configured Codex quote cadence (every Nth turn)."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
         from bookshelf.storage import load_config
