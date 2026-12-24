@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import datetime as _dt
 import io
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -86,6 +88,49 @@ class ShouldFireTest(unittest.TestCase):
         self.assertTrue(hook._should_fire("daily", state, "claude"))
         self.assertTrue(hook._should_fire("daily", state, "codex"))
         self.assertFalse(hook._should_fire("daily", state, "codex"))
+
+
+class LastShownStoryTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        patcher = mock.patch("wonder.storage.app_data_dir", return_value=self.data)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_app_gets_the_whole_story_the_hook_showed(self) -> None:
+        today = _dt.date.today().isoformat()
+        body = "long " * 200 + "ending"
+        stories = {
+            category: {
+                "category": category, "title": "A title", "body": body, "source": "Somewhere",
+                "url": "https://example.com/", "fetched_at": today, "origin": "live",
+            }
+            for category in ("funny", "heartwarming", "weird", "inspiring")
+        }
+        for cache in ({}, {today: stories}):
+            with self.subTest(cached=bool(cache)):
+                (self.data / "cache.json").write_text(json.dumps(cache))
+                (self.data / "hook_state.json").unlink(missing_ok=True)
+                message = hook.wonder_message("claude", {})
+                story = skill_config.last_shown_story()
+                self.assertEqual(message, wonder_picker.format_system_message(story))
+                self.assertEqual(len(message.splitlines()), 3)
+                self.assertEqual(story["fetched_at"], today)
+                if cache:
+                    self.assertEqual(story["body"], body)
+                self.assertIsNone(hook.wonder_message("claude", {}))
+                self.assertEqual(skill_config.last_shown_story(), story)
+
+    def test_missing_older_or_corrupt_state_means_no_story(self) -> None:
+        self.assertIsNone(skill_config.last_shown_story())
+        older = {"call_count": 3, "last_shown_date": "2026-12-01"}
+        partial = {"last_story": {"category": "funny", "title": "t", "body": 5}}
+        for content in ("{broken", "[]", json.dumps(older), json.dumps(partial), '{"last_story": "text"}'):
+            with self.subTest(content=content):
+                (self.data / "hook_state.json").write_text(content)
+                self.assertIsNone(skill_config.last_shown_story())
 
 
 class CadenceCliTest(unittest.TestCase):

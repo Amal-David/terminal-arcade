@@ -59,7 +59,10 @@ def wonder_message(host: str, payload: dict) -> str | None:
     from wonder.skill.wonder_picker import format_system_message, pick_wonder
 
     story = pick_wonder()
-    return format_system_message(story) if story and story.get("body") else None
+    if not story or not story.get("body"):
+        return None
+    update_hook_state(lambda state: state.update(last_story=story))
+    return format_system_message(story)
 
 
 def main() -> None:

@@ -6,18 +6,20 @@ import curses
 import textwrap
 
 from polyglot.data.pairs import LanguagePair, PhraseEntry
-from polyglot.ui.widgets import draw_box, init_colors, safe_addstr
+from polyglot.screens.recall import open_card, open_recall
+from polyglot.ui.widgets import OPEN_KEYS, draw_box, draw_centered, draw_too_small, first_visible, init_colors, safe_addstr
 from terminal_arcade.ui import clip_to_width, display_width, prepare_screen
 
 CATEGORY_TABS = ("script", "vocab", "phrase", "sentence")
 QUIT_KEYS = {ord("q"), ord("Q"), 27}
 INSTALL_KEYS = {ord("i"), ord("I")}
 PRINT_KEYS = {ord("p"), ord("P")}
+RECALL_KEYS = {ord("r"), ord("R")}
 CADENCE_KEYS = {ord("c"), ord("C")}
 NEXT_TAB_KEYS = {ord("\t"), curses.KEY_RIGHT, ord("l"), ord("L")}
 PREV_TAB_KEYS = {curses.KEY_LEFT, ord("h"), ord("H"), curses.KEY_BTAB}
-SCROLL_UP_KEYS = {curses.KEY_UP, ord("k"), ord("K")}
-SCROLL_DOWN_KEYS = {curses.KEY_DOWN, ord("j"), ord("J")}
+UP_KEYS = {curses.KEY_UP, ord("k"), ord("K")}
+DOWN_KEYS = {curses.KEY_DOWN, ord("j"), ord("J")}
 PAGE_UP_KEYS = {curses.KEY_PPAGE, ord("u"), ord("U")}
 PAGE_DOWN_KEYS = {curses.KEY_NPAGE, ord("d"), ord("D")}
 
@@ -30,10 +32,10 @@ def _render(
     stdscr,
     pair: LanguagePair,
     tab_idx: int,
-    scroll: int,
+    selected: int,
     has_color: bool,
     active: bool,
-) -> int:
+) -> None:
     stdscr.erase()
     height, width = stdscr.getmaxyx()
 
@@ -75,11 +77,7 @@ def _render(
 
     phrases = _phrases_for_tab(pair, CATEGORY_TABS[tab_idx])
     inner_h = box_h - 2
-    if scroll < 0:
-        scroll = 0
-    max_scroll = max(0, len(phrases) - inner_h)
-    if scroll > max_scroll:
-        scroll = max_scroll
+    scroll = first_visible(selected, inner_h, len(phrases))
 
     for row in range(inner_h):
         idx = scroll + row
@@ -87,6 +85,8 @@ def _render(
             break
         entry = phrases[idx]
         target_attr = curses.color_pair(2) | curses.A_BOLD if has_color else curses.A_BOLD
+        if idx == selected:
+            target_attr |= curses.A_REVERSE
         pron_attr = curses.color_pair(5) | curses.A_DIM if has_color else curses.A_DIM
         source_attr = curses.A_NORMAL
 
@@ -108,10 +108,9 @@ def _render(
         scroll_info = f"  {scroll + 1}-{min(scroll + inner_h, len(phrases))}/{len(phrases)}  "
         safe_addstr(stdscr, box_top, width - len(scroll_info) - 4, scroll_info, curses.A_DIM)
 
-    footer = "Tab/←/→ tabs   ↑/↓ scroll   I install   C cadence   P print snippet   Q back"
-    safe_addstr(stdscr, height - 2, max(0, (width - len(footer)) // 2), footer, curses.A_DIM)
+    draw_centered(stdscr, height - 3, "↑/↓ move   Enter read in full   R recall five   Tab/←/→ tabs   Q back", curses.A_DIM)
+    draw_centered(stdscr, height - 2, "I install   C cadence   P print snippet", curses.A_DIM)
     stdscr.refresh()
-    return scroll
 
 
 def open_detail(stdscr, pair: LanguagePair) -> str:
@@ -124,10 +123,16 @@ def open_detail(stdscr, pair: LanguagePair) -> str:
     from polyglot.storage import get_active_pair_id
 
     tab_idx = 0
-    scroll = 0
+    selected = 0
     while True:
+        if draw_too_small(stdscr):
+            if stdscr.getch() in QUIT_KEYS:
+                return "back"
+            continue
+        phrases = _phrases_for_tab(pair, CATEGORY_TABS[tab_idx])
+        selected = max(0, min(selected, len(phrases) - 1))
         active = get_active_pair_id() == pair.id
-        scroll = _render(stdscr, pair, tab_idx, scroll, has_color, active)
+        _render(stdscr, pair, tab_idx, selected, has_color, active)
         key = stdscr.getch()
         if key == -1:
             continue
@@ -139,17 +144,21 @@ def open_detail(stdscr, pair: LanguagePair) -> str:
             return "cadence"
         if key in PRINT_KEYS:
             return "print"
-        if key in NEXT_TAB_KEYS:
+        if key in RECALL_KEYS:
+            open_recall(stdscr, pair, has_color)
+        elif key in OPEN_KEYS and phrases:
+            open_card(stdscr, phrases[selected], has_color)
+        elif key in NEXT_TAB_KEYS:
             tab_idx = (tab_idx + 1) % len(CATEGORY_TABS)
-            scroll = 0
+            selected = 0
         elif key in PREV_TAB_KEYS:
             tab_idx = (tab_idx - 1) % len(CATEGORY_TABS)
-            scroll = 0
-        elif key in SCROLL_UP_KEYS:
-            scroll -= 1
-        elif key in SCROLL_DOWN_KEYS:
-            scroll += 1
+            selected = 0
+        elif key in UP_KEYS:
+            selected -= 1
+        elif key in DOWN_KEYS:
+            selected += 1
         elif key in PAGE_UP_KEYS:
-            scroll -= 8
+            selected -= 8
         elif key in PAGE_DOWN_KEYS:
-            scroll += 8
+            selected += 8

@@ -23,11 +23,7 @@ HOOK_STATE_FILE = _state_dir() / "hook_state.json"
 DEFAULT_HOOK_STATE = {
     "call_count": 0,
     "codex_turn_count": 0,
-    "last_phrase_idx": -1,
-    "shown_counts": {},
-    "recent_indices": [],
-    "active_pair_id": None,
-    "total_phrases_shown": 0,
+    "pairs": {},
 }
 
 

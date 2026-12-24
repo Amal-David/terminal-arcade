@@ -51,7 +51,7 @@ Outputs land in `videos/` (mp4 + gif); verification stills in `videos/vhs/frames
 3. **Hero:** 5th call fires the phrase hook:
    `⎿ PostToolUse:Bash says: 🌍 <word> [pronunciation] — "meaning" (English → German)
    [1/262 unique phrases shown]`. Held 4.5s.
-4. **TUI:** `python3 -m polyglot` → paginated 70-pair grid → arrow navigation →
+4. **TUI:** `python3 -m polyglot` → scrolling 70-pair list → arrow navigation →
    Enter opens a pair's phrase browser → scroll entries → Esc out.
 5. **CTA:** `# 70 language pairs · 18,235 phrases · one hook —
    github.com/Amal-David/polyglot`, held 4s.

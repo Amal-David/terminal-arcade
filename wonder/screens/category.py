@@ -31,6 +31,7 @@ TITLE_ART = [
 ]
 
 OPTIONS = [*CATEGORIES, SURPRISE]
+SESSION = "session"
 
 DESCRIPTIONS = {
     "funny": "Dad jokes and the silly side of the internet.",
@@ -44,22 +45,26 @@ DESCRIPTIONS = {
 class CategoryScreen:
     """Picker screen for the four moods + surprise me."""
 
-    def __init__(self, day_status: dict[str, str], favorites_count: int = 0) -> None:
+    def __init__(
+        self, day_status: dict[str, str], favorites_count: int = 0, session_story: dict | None = None
+    ) -> None:
+        self.session_story = session_story
+        self.options = [SESSION, *OPTIONS] if session_story else OPTIONS
         self.cursor = 0
         self.day_status = day_status  # category -> "cached" | "offline" | None
         self.favorites_count = favorites_count
 
     def selected_category(self) -> str:
-        return OPTIONS[self.cursor]
+        return self.options[self.cursor]
 
     def handle_input(self, key: int) -> str | None:
         if key in (ord("q"), ord("Q"), 27):
             return "quit"
         if key in (curses.KEY_UP, ord("k"), ord("K")):
-            self.cursor = (self.cursor - 1) % len(OPTIONS)
+            self.cursor = (self.cursor - 1) % len(self.options)
             return None
         if key in (curses.KEY_DOWN, ord("j"), ord("J")):
-            self.cursor = (self.cursor + 1) % len(OPTIONS)
+            self.cursor = (self.cursor + 1) % len(self.options)
             return None
         if key in (10, 13, curses.KEY_ENTER, curses.KEY_RIGHT, ord(" ")):
             return "open"
@@ -70,7 +75,7 @@ class CategoryScreen:
         if ord("1") <= key <= ord("5"):
             idx = key - ord("1")
             if idx < len(OPTIONS):
-                self.cursor = idx
+                self.cursor = self.options.index(OPTIONS[idx])
                 return "open"
         return None
 
@@ -100,6 +105,15 @@ class CategoryScreen:
 
         # Options list
         list_top = sub_y + 2
+        selected = self.selected_category()
+        if self.session_story:
+            prefix = "▶ " if selected == SESSION else "  "
+            line = f"{prefix}From your session · {self.session_story['fetched_at']} · {self.session_story['title']}"
+            attr = curses.color_pair(TITLE_HIGHLIGHT) | curses.A_BOLD
+            if selected == SESSION:
+                line = line.ljust(w - 4)
+                attr |= curses.A_REVERSE
+            safe_addstr(stdscr, list_top - 1, 4, line, attr)
         for i, option in enumerate(OPTIONS):
             row_y = list_top + i * 2
             if row_y >= h - 2:
@@ -120,7 +134,7 @@ class CategoryScreen:
                 status_attr = curses.A_DIM
 
             color_pair = CATEGORY_COLORS.get(option, BODY_TEXT)
-            is_selected = i == self.cursor
+            is_selected = option == selected
 
             prefix = "▶ " if is_selected else "  "
             line = f"{prefix}[{i + 1}] {icon}  {label}"

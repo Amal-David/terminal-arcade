@@ -58,8 +58,7 @@ class HookStateConcurrencyTests(unittest.TestCase):
                 _run_concurrently(lambda: pick_phrase("en-es"), count=25)
 
             state = json.loads(state_path.read_text())
-            self.assertEqual(state["total_phrases_shown"], 25)
-            self.assertEqual(sum(state["shown_counts"].values()), 25)
+            self.assertEqual(state["pairs"]["en-es"]["shown"], 25)
 
     def test_bookshelf_quote_history_does_not_lose_concurrent_picks(self) -> None:
         with TemporaryDirectory() as tmp:
