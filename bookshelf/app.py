@@ -7,7 +7,7 @@ import sys
 
 from terminal_arcade.ui import prepare_screen
 
-from bookshelf.data.books import Book, load_all_books
+from bookshelf.data.books import load_all_books
 from bookshelf.data.quotes import QUOTES
 from bookshelf.screens.book_detail import BookDetailScreen
 from bookshelf.screens.collection import CollectionScreen
@@ -53,9 +53,11 @@ MARK_ACTIONS = {
 }
 
 
-def _quotes_for_book(book: Book) -> list:
-    """Get quotes matching a book title."""
-    return [q for q in QUOTES if q.book_title == book.title]
+def _quotes_by_title() -> dict[str, list]:
+    grouped: dict[str, list] = {}
+    for quote in QUOTES:
+        grouped.setdefault(quote.book_title, []).append(quote)
+    return grouped
 
 
 def main(stdscr) -> None:
@@ -68,9 +70,10 @@ def main(stdscr) -> None:
     # Load data
     all_books = load_all_books()
     state = load_state()
+    quotes = _quotes_by_title()
 
     # Screen stack
-    shelf = ShelfScreen(all_books, state)
+    shelf = ShelfScreen(all_books, state, quotes)
     screen_stack: list = [shelf]
     show_help = False
 
@@ -121,7 +124,7 @@ def main(stdscr) -> None:
             book = current.random_book() if action == "random" else current.selected_book()
             if book:
                 state.update(increment_stats(books_explored=1))
-                screen_stack.append(BookDetailScreen(book, _quotes_for_book(book), state))
+                screen_stack.append(BookDetailScreen(book, quotes.get(book.title, []), state))
         elif action == "search":
             screen_stack.append(SearchScreen(all_books))
         elif action == "collection":

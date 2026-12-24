@@ -20,6 +20,41 @@ from bookshelf.ui.colors import (
 from bookshelf.ui.widgets import draw_status_bar, safe_addstr
 
 
+def book_heading(book: Book, state: dict, width: int) -> list[list[tuple[int, str, int]]]:
+    """Return title, author, and genre and mark rows as (column, text, attribute) parts."""
+    labels = [
+        (f"{GENRE_ICONS.get(genre, '●')} {genre.title()}", GENRE_COLORS.get(genre, BODY_TEXT))
+        for genre in book.genres
+    ]
+    labels += [
+        (label, color)
+        for mark, label, color in (
+            ("favorites", "♥ Favorite", FAVORITE_HEART),
+            ("read", "✓ Read", TITLE_HIGHLIGHT),
+            ("want_to_read", "+ Want to read", TITLE_HIGHLIGHT),
+        )
+        if book.title in state[mark]
+    ]
+    marks: list[list[tuple[int, str, int]]] = [[]]
+    col = 0
+    for label, color in labels:
+        if col and col + len(label) > width:
+            marks.append([])
+            col = 0
+        marks[-1].append((col, label, curses.color_pair(color) | curses.A_BOLD))
+        col += len(label) + 3
+    return [
+        [(0, truncate(book.title, width), curses.color_pair(TITLE_HIGHLIGHT) | curses.A_BOLD)],
+        [(0, truncate(f"by {book.author} ({book.year})", width), curses.color_pair(BODY_TEXT))],
+        *marks,
+    ]
+
+
+def quote_rows(text: str, width: int) -> list[list[tuple[int, str, int]]]:
+    attr = curses.color_pair(QUOTE_TEXT) | getattr(curses, "A_ITALIC", 0)
+    return [[(2, line, attr)] for line in wrap_text(f'"{text}"', width - 4)]
+
+
 class BookDetailScreen:
     """Detailed view of a single book."""
 
@@ -88,22 +123,6 @@ class BookDetailScreen:
         body = curses.color_pair(BODY_TEXT)
         separator = [(0, "─" * width, curses.color_pair(SHELF_FRAME) | curses.A_DIM)]
 
-        marks = []
-        col = 0
-        for genre in book.genres:
-            label = f"{GENRE_ICONS.get(genre, '●')} {genre.title()}"
-            genre_color = GENRE_COLORS.get(genre, BODY_TEXT)
-            marks.append((col, label, curses.color_pair(genre_color) | curses.A_BOLD))
-            col += len(label) + 3
-        for mark, label, color in (
-            ("favorites", "♥ Favorite", FAVORITE_HEART),
-            ("read", "✓ Read", TITLE_HIGHLIGHT),
-            ("want_to_read", "+ Want to read", TITLE_HIGHLIGHT),
-        ):
-            if self._marked(mark):
-                marks.append((col, label, curses.color_pair(color) | curses.A_BOLD))
-                col += len(label) + 3
-
         moods = []
         col = 0
         for mood in book.mood:
@@ -114,10 +133,7 @@ class BookDetailScreen:
             col += len(tag) + 1
 
         rows = [
-            [(0, truncate(book.title, width),
-              curses.color_pair(TITLE_HIGHLIGHT) | curses.A_BOLD)],
-            [(0, f"by {book.author} ({book.year})", body)],
-            marks,
+            *book_heading(book, self.state, width),
             moods,
             [],
             separator,
@@ -131,9 +147,7 @@ class BookDetailScreen:
                 (width - len(nav_hint), nav_hint, curses.A_DIM),
             ])
             rows.append([])
-            quote_attr = curses.color_pair(QUOTE_TEXT) | getattr(curses, "A_ITALIC", 0)
-            for line in wrap_text(f'"{quote.text}"', width - 4):
-                rows.append([(2, line, quote_attr)])
+            rows += quote_rows(quote.text, width)
             if quote.chapter:
                 rows.append([(4, f"— {quote.chapter}", curses.A_DIM)])
             if quote.tags:

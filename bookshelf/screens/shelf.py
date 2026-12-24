@@ -7,7 +7,8 @@ import random
 
 from bookshelf.data.books import Book, filter_books
 from bookshelf.data.categories import GENRE_ORDER
-from bookshelf.ui.ascii_art import GENRE_ICONS, TITLE_ART, truncate
+from bookshelf.screens.book_detail import book_heading, quote_rows
+from bookshelf.ui.ascii_art import GENRE_ICONS, TITLE_ART, truncate, wrap_text
 from bookshelf.ui.colors import (
     BODY_TEXT,
     FAVORITE_HEART,
@@ -22,12 +23,17 @@ from bookshelf.ui.widgets import (
 )
 
 
+WIDE_WIDTH = 120
+PREVIEW_MAX_WIDTH = 76
+
+
 class ShelfScreen:
     """Main bookshelf browsing screen."""
 
-    def __init__(self, books: list[Book], state: dict):
+    def __init__(self, books: list[Book], state: dict, quotes: dict[str, list]):
         self.all_books = books
         self.state = state
+        self.quotes = quotes
         self.genre_idx = 0  # index into GENRE_ORDER
         self.cursor = 0
         self.scroll_offset = 0
@@ -101,6 +107,9 @@ class ShelfScreen:
     def render(self, stdscr) -> None:
         h, w = stdscr.getmaxyx()
         stdscr.erase()
+        if w >= WIDE_WIDTH:
+            self._render_wide(stdscr, h, w)
+            return
 
         # Title art
         start_y = 0
@@ -163,12 +172,7 @@ class ShelfScreen:
             draw_status_bar(stdscr, "Terminal too small")
             return
 
-        # Adjust scroll to keep cursor visible
-        if self.cursor < self.scroll_offset:
-            self.scroll_offset = self.cursor
-        elif self.cursor >= self.scroll_offset + visible_rows:
-            self.scroll_offset = self.cursor - visible_rows + 1
-
+        self._keep_cursor_visible(visible_rows)
         for i in range(visible_rows):
             book_idx = self.scroll_offset + i
             if book_idx >= len(self.filtered):
@@ -228,7 +232,90 @@ class ShelfScreen:
             pos = f"[{self.cursor + 1}/{len(self.filtered)}]"
             safe_addstr(stdscr, list_start - 1, w - len(pos) - 2, pos, curses.A_DIM)
 
-        # Status bar
+        self._draw_status(stdscr)
+
+    def _keep_cursor_visible(self, visible_rows: int) -> None:
+        if self.cursor < self.scroll_offset:
+            self.scroll_offset = self.cursor
+        elif self.cursor >= self.scroll_offset + visible_rows:
+            self.scroll_offset = self.cursor - visible_rows + 1
+
+    def _draw_status(self, stdscr) -> None:
         genre_name = self.current_genre.title()
         status = f" ↑↓ Navigate  Enter: Open  Tab: Genre ({genre_name})  /: Search  f: Fav  c: Collection  r: Random  ?: Help  q: Quit"
         draw_status_bar(stdscr, status)
+
+    def _render_wide(self, stdscr, h: int, w: int) -> None:
+        """Draw the list on the left and the selected book on the right."""
+        top = 3
+        visible_rows = h - top - 1
+        split = w * 45 // 100
+        frame = curses.color_pair(SHELF_FRAME) | curses.A_DIM
+
+        safe_addstr(
+            stdscr, 0, 2, "The Bookshelf",
+            curses.color_pair(TITLE_HIGHLIGHT) | curses.A_BOLD,
+        )
+        genre = self.current_genre
+        safe_addstr(
+            stdscr, 1, 2, f"{GENRE_ICONS[genre]} {genre.title()}",
+            curses.color_pair(GENRE_COLORS.get(genre, BODY_TEXT)) | curses.A_BOLD,
+        )
+        position = f"{self.cursor + 1} of {len(self.filtered)}"
+        safe_addstr(stdscr, 1, split - len(position) - 2, position, curses.A_DIM)
+        safe_addstr(stdscr, 2, 0, "─" * split + "┬" + "─" * (w - split - 2), frame)
+
+        self._keep_cursor_visible(visible_rows)
+        author_w = 18 if split < 70 else 28
+        title_w = split - author_w - 14
+        shown = self.filtered[self.scroll_offset:self.scroll_offset + visible_rows]
+        for y, book in enumerate(shown, top):
+            selected = y - top + self.scroll_offset == self.cursor
+            fav = "♥" if book.title in self.state["favorites"] else " "
+            mark = " "
+            if book.title in self.state["read"]:
+                mark = "✓"
+            elif book.title in self.state["want_to_read"]:
+                mark = "+"
+            line = (
+                f"{'▸' if selected else ' '}{fav}{mark} "
+                f"{truncate(book.title, title_w):<{title_w}}  "
+                f"{truncate(book.author, author_w):<{author_w}}  {book.year:>5}"
+            )
+            safe_addstr(
+                stdscr, y, 0, line.ljust(split - 1),
+                curses.A_REVERSE | curses.A_BOLD if selected else curses.color_pair(BODY_TEXT),
+            )
+            if fav == "♥" and not selected:
+                safe_addstr(
+                    stdscr, y, 1, fav, curses.color_pair(FAVORITE_HEART) | curses.A_BOLD
+                )
+        for y in range(top, h - 1):
+            safe_addstr(stdscr, y, split, "│", frame)
+
+        book = self.selected_book()
+        if book:
+            pane_x = split + 3
+            rows = self._preview(book, min(PREVIEW_MAX_WIDTH, w - pane_x - 2))
+            if len(rows) > visible_rows:
+                more = [(0, "… Enter opens the full page", curses.A_DIM)]
+                rows = [*rows[:visible_rows - 1], more]
+            for y, row in enumerate(rows, top):
+                for col, text, attr in row:
+                    safe_addstr(stdscr, y, pane_x + col, text, attr)
+        self._draw_status(stdscr)
+
+    def _preview(self, book: Book, width: int) -> list[list[tuple[int, str, int]]]:
+        """Lay out *book* as rows of (column, text, attribute) parts."""
+        rows = [*book_heading(book, self.state, width), []]
+        quotes = self.quotes.get(book.title)
+        if quotes:
+            rows += quote_rows(quotes[0].text, width)
+            rows.append([(2, f"Quote 1 of {len(quotes)}", curses.A_DIM)])
+        else:
+            rows.append([(2, "No quotes for this book.", curses.A_DIM)])
+        rows += [[], [(0, "─" * width, curses.color_pair(SHELF_FRAME) | curses.A_DIM)], []]
+        rows += [
+            [(0, line, curses.color_pair(BODY_TEXT))] for line in wrap_text(book.summary, width)
+        ]
+        return rows
