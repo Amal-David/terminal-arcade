@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import curses
 import random
+import time
 
 from bookshelf.data.books import Book
 from bookshelf.ui.ascii_art import GENRE_ICONS, truncate, wrap_text
@@ -28,9 +29,19 @@ class BookDetailScreen:
         self.state = state
         self.quote_idx = random.randint(0, max(0, len(quotes) - 1)) if quotes else 0
         self.scroll_offset = 0
+        self.notice = ""
+        self.notice_until = 0.0
 
     def selected_book(self) -> Book:
         return self.book
+
+    def selected_quote(self):
+        return self.quotes[self.quote_idx]
+
+    def show_notice(self, text: str) -> None:
+        """Show *text* in the status bar for two seconds."""
+        self.notice = text
+        self.notice_until = time.monotonic() + 2
 
     def _marked(self, mark: str) -> bool:
         return self.book.title in self.state[mark]
@@ -43,7 +54,7 @@ class BookDetailScreen:
     def handle_input(self, key: int) -> str | None:
         """Handle input. Returns action string or None.
 
-        Actions: 'back', 'toggle_fav', 'toggle_read', 'toggle_want'
+        Actions: 'back', 'toggle_fav', 'toggle_read', 'toggle_want', 'copy'
         """
         if key in (27, ord("q"), ord("Q"), curses.KEY_BACKSPACE, 127):
             return "back"
@@ -65,6 +76,8 @@ class BookDetailScreen:
             return "toggle_read"
         elif key in (ord("w"), ord("W")):
             return "toggle_want"
+        elif key in (ord("y"), ord("Y")) and self.quotes:
+            return "copy"
 
         return None
 
@@ -75,10 +88,13 @@ class BookDetailScreen:
         body = curses.color_pair(BODY_TEXT)
         separator = [(0, "─" * width, curses.color_pair(SHELF_FRAME) | curses.A_DIM)]
 
-        genre = f"{GENRE_ICONS.get(book.genre, '●')} {book.genre.title()}"
-        genre_color = GENRE_COLORS.get(book.genre, BODY_TEXT)
-        marks = [(0, genre, curses.color_pair(genre_color) | curses.A_BOLD)]
-        col = len(genre) + 3
+        marks = []
+        col = 0
+        for genre in book.genres:
+            label = f"{GENRE_ICONS.get(genre, '●')} {genre.title()}"
+            genre_color = GENRE_COLORS.get(genre, BODY_TEXT)
+            marks.append((col, label, curses.color_pair(genre_color) | curses.A_BOLD))
+            col += len(label) + 3
         for mark, label, color in (
             ("favorites", "♥ Favorite", FAVORITE_HEART),
             ("read", "✓ Read", TITLE_HIGHLIGHT),
@@ -109,7 +125,7 @@ class BookDetailScreen:
 
         if self.quotes:
             quote = self.quotes[self.quote_idx]
-            nav_hint = "← → to browse"
+            nav_hint = "← → browse  y copy"
             rows.append([
                 (0, f"QUOTES  [{self.quote_idx + 1}/{len(self.quotes)}]", heading),
                 (width - len(nav_hint), nav_hint, curses.A_DIM),
@@ -150,4 +166,6 @@ class BookDetailScreen:
         read_hint = "m: Unmark Read" if self._marked("read") else "m: Mark Read"
         want_hint = "w: Unmark Want" if self._marked("want_to_read") else "w: Want to Read"
         status = f" Esc: Back  ←→: Quotes  ↑↓: Scroll  {fav_hint}  {read_hint}  {want_hint}"
+        if time.monotonic() < self.notice_until:
+            status = f" {self.notice}"
         draw_status_bar(stdscr, status)

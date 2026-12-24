@@ -89,6 +89,38 @@ class BookshelfHookTests(unittest.TestCase):
 
         self.assertIn(f"[12/{len(QUOTES)} unique quotes shown]", message)
 
+    def test_recall_prints_and_saves_the_quote_the_hook_showed(self) -> None:
+        def run(home: str, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
+            return subprocess.run(
+                [sys.executable, *args], input=stdin, capture_output=True, encoding="utf-8",
+                env=dict(os.environ, HOME=home, PYTHONIOENCODING="utf-8"),
+                cwd=PROJECT_ROOT, timeout=60,
+            )
+
+        with tempfile.TemporaryDirectory() as home:
+            nothing = run(home, "-m", "bookshelf.skill.recall", "--save")
+            self.assertEqual((nothing.returncode, nothing.stdout), (1, ""))
+
+            # Older state: counters only, one call short of a quote.
+            for rel in ("Library/Application Support/bookshelf", ".local/share/bookshelf"):
+                state_dir = Path(home) / rel
+                state_dir.mkdir(parents=True)
+                (state_dir / "hook_state.json").write_text('{"call_count": 4}')
+            shown = json.loads(run(home, "bookshelf/skill/hook.py", stdin="{}").stdout)
+            message = shown["systemMessage"].splitlines()
+            self.assertEqual(len(message), 4)
+
+            for _ in range(2):
+                recalled = run(home, "-m", "bookshelf.skill.recall", "--save").stdout
+            self.assertEqual(recalled.splitlines()[0], message[0].removeprefix("📖 "))
+            self.assertEqual(recalled.splitlines()[1], message[1].strip())
+            saved = [
+                json.loads(path.read_text(encoding="utf-8"))["saved_quotes"]
+                for path in Path(home).rglob("state.json")
+            ]
+            self.assertEqual(len(saved), 1)
+            self.assertEqual([q["text"] for q in saved[0]], [message[0][3:-1]])
+
 
 if __name__ == "__main__":
     unittest.main()

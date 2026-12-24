@@ -46,6 +46,15 @@ codex plugin add bookshelf@bookshelf
 
 Restart Codex Desktop after installing. Use the plugin or this hook, not both: while the plugin is enabled in `config.toml`, `install` skips the Codex hook and says so.
 
+### Recall the last quote
+
+```bash
+python3 -m bookshelf.skill.recall           # print the last quote the hook showed
+python3 -m bookshelf.skill.recall --save    # print it and save it to the Quotes tab
+```
+
+Only quotes shown since this command was added can be recalled; until the hook has shown one, it says so and exits with status 1.
+
 ### Cadence
 
 ```bash
@@ -124,53 +133,58 @@ bookshelf
 | `Left` / `Right` / `n` / `p` | Browse quotes (detail screen) |
 | `m` | Mark as read, press again to unmark (detail screen) |
 | `w` | Want to read, press again to unmark (detail screen) |
+| `y` | Copy the shown quote (detail screen) |
+| `s` | Save or remove the selected quote (Quotes tab) |
 | `?` | Show help overlay |
 
 ## Screens
 
 ### Shelf (Main Browse)
 
-Browse all 983 books filtered by genre. Genre tabs at the top cycle through All plus each of the 8 genres, with per-genre counts.
+Browse all 983 books filtered by genre. Genre tabs at the top cycle through All plus each of the 8 genres, with per-genre counts. A book that belongs to several genres is listed in each.
 
 ### Book Detail
 
 View a book's summary, mood tags, and quotes. Scroll through quotes with left/right arrows. Mark books as favorites, read, or want-to-read.
 
+`y` copies the shown quote with its author and title. On a local Mac it uses `pbcopy` and reports whether that worked. Over SSH and on Linux it sends the quote to your terminal with the OSC 52 escape sequence; terminals do not confirm it, and some ignore it (tmux needs `set -g set-clipboard on`).
+
 ![Book Detail](../assets/screenshots/bookshelf_detail.png)
 
 ### Search
 
-Live search by title or author with real-time filtering and result counts.
+Live search over title, author, genre, mood, year and summary. Every word must match, in any order, and accents are optional: `orwell 1984`, `marquez`, `rainy`. A book with that title comes first, then other title and author matches, then genre, mood and year, then summaries. Part of a word is enough in titles and authors; elsewhere type the start of the word.
 
 ### Collection
 
-Manage your reading lists across four tabs:
+Manage your reading lists across five tabs:
 
 - **Favorites** — Books you've hearted
 - **Read** — Books you've finished
 - **Want to Read** — Your wishlist
+- **Quotes** — The last 20 quotes the ambient hook showed, and the ones you saved
 - **Stats** — Books explored, quotes seen, and library totals
 
 ## Library
 
-983 books across 8 genres:
+983 books across 8 genres. The counts add up to more than 983 because 93 books belong to more than one genre:
 
 | Genre | Books | Icon |
 |---|---|---|
-| Fiction | 176 | ✦ |
-| Science | 151 | ◎ |
+| Fiction | 189 | ✦ |
+| Science | 158 | ◎ |
 | Motivation | 132 | ★ |
-| Philosophy | 132 | ◇ |
-| History | 116 | ▣ |
-| Psychology | 97 | ◈ |
-| Startup | 96 | ◆ |
+| Philosophy | 145 | ◇ |
+| History | 120 | ▣ |
+| Psychology | 147 | ◈ |
+| Startup | 106 | ◆ |
 | Romance | 83 | ♥ |
 
 Each book includes mood tags (e.g. "hustle mode", "cozy night", "fresh start") and the quote catalog has 2,539 quotes with context tags.
 
 ## Persistence
 
-Reading lists and stats are saved to `state.json`, and optional preferences to `config.json`, in the same per-platform directory:
+Reading lists, saved quotes and stats are saved to `state.json`, and optional preferences to `config.json`, in the same per-platform directory:
 
 | Platform | Path |
 |----------|------|

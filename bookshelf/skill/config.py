@@ -30,12 +30,21 @@ DEFAULT_HOOK_STATE = {
     "shown_counts": {},
     "recent_indices": [],
     "total_quotes_shown": 0,
+    "recent_quotes": [],
 }
 
 
 def update_hook_state(update):
     """Run a hook-state read/modify/write transaction under an exclusive lock."""
     return locked_json_update(HOOK_STATE_FILE, DEFAULT_HOOK_STATE, update, indent=None)
+
+
+def load_recent_quotes() -> list[dict]:
+    """Return the quotes the hook showed last, newest first."""
+    from bookshelf.storage import _load_json, valid_quotes
+
+    state = _load_json(HOOK_STATE_FILE.name, DEFAULT_HOOK_STATE, HOOK_STATE_FILE.parent)
+    return valid_quotes(state["recent_quotes"])[::-1]
 
 
 def get_cadence() -> int:

@@ -1,7 +1,10 @@
 """Bookshelf behaviour, driven through the real app loop on a recorded screen."""
 
+import base64
 import curses
+import importlib
 import json
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,6 +19,11 @@ from bookshelf.ui import colors
 
 ESC = 27
 STATUS_ROW = 23
+
+
+def authored_books(genre) -> list:
+    module = importlib.import_module(f"bookshelf.data.books_{genre}")
+    return getattr(module, f"{genre.upper()}_BOOKS")
 
 
 class ScriptedScreen:
@@ -70,6 +78,10 @@ class BookshelfAppTests(unittest.TestCase):
             target.start()
             self.addCleanup(target.stop)
 
+    def patched(self, patcher):
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
     def play(self, *keys) -> list:
         """Run the app on *keys*, then quit from the shelf; return every frame."""
         screen = ScriptedScreen([*keys, ord("q")])
@@ -89,9 +101,15 @@ class BookshelfAppTests(unittest.TestCase):
         self.assertIn(f"{len(load_all_books())} results", frames[-2][3])
 
     def test_a_new_query_selects_the_first_result(self) -> None:
-        opened = self.play(ord("/"), *[curses.KEY_DOWN] * 5, ord("a"), 10, ESC, ESC)[-3]
-        first = next(b for b in load_all_books() if "a" in (b.title + b.author).lower())
-        self.assertIn(first.title, opened[1])
+        opened = self.play(
+            ord("/"), *[curses.KEY_DOWN] * 5, *map(ord, "emma"), 10, ESC, ESC
+        )[-3]
+        self.assertIn("Emma", opened[1])
+
+    def test_accented_letters_can_be_typed_into_search(self) -> None:
+        frames = self.play(ord("/"), *"márquez".encode(), 10, ESC, ESC)
+        self.assertIn("márquez▌", frames[-4][3])
+        self.assertIn("Gabriel García Márquez", frames[-3][2])
 
     def test_left_and_right_browse_quotes_and_esc_leaves(self) -> None:
         books = load_all_books()
@@ -153,10 +171,9 @@ class BookshelfAppTests(unittest.TestCase):
         self.assertIn(first, frames[-3][1])
 
     def test_active_genre_and_count_are_visible_for_every_genre(self) -> None:
-        books = load_all_books()
         frames = self.play(*[9] * (len(GENRE_ORDER) - 1))
         for genre, frame in zip(GENRE_ORDER, frames):
-            count = sum(genre in ("all", b.genre) for b in books)
+            count = 983 if genre == "all" else len({b["title"] for b in authored_books(genre)})
             self.assertIn(f" {genre.title()} ", frame[5])
             self.assertIn(f"({count} books)", frame[5])
 
@@ -172,6 +189,71 @@ class BookshelfAppTests(unittest.TestCase):
         self.play(other_window, ord("f"))
         self.assertEqual(self.saved()["favorites"], ["Theirs", mine])
         self.assertEqual(self.saved()["read"], ["Theirs"])
+
+
+    def test_y_copies_the_shown_quote_and_reports_the_outcome(self) -> None:
+        self.patched(patch("sys.platform", "darwin"))
+        self.patched(patch.dict("os.environ", clear=True))
+        run = self.patched(patch("subprocess.run"))
+        copied = self.play(10, ord("y"), ESC)[2]
+        text = run.call_args.kwargs["input"].decode()
+        title = load_all_books()[0].title
+        self.assertIn(title, text)
+        self.assertTrue(any(q.text in text for q in QUOTES if q.book_title == title))
+        self.assertIn("Quote copied", copied[STATUS_ROW])
+
+        run.side_effect = subprocess.CalledProcessError(1, "pbcopy")
+        failed = self.play(10, ord("y"), ESC)[2]
+        self.assertIn("Could not copy", failed[STATUS_ROW])
+        self.assertNotIn("Quote copied", failed[STATUS_ROW])
+
+    def test_copy_over_ssh_uses_the_terminal_escape(self) -> None:
+        self.patched(patch("sys.platform", "darwin"))
+        self.patched(patch.dict("os.environ", {"SSH_TTY": "/dev/ttys1"}))
+        run = self.patched(patch("subprocess.run"))
+        write = self.patched(patch("bookshelf.ui.clipboard.os.write"))
+        self.play(10, ord("y"), ESC)
+        run.assert_not_called()
+        sequence = write.call_args.args[1]
+        self.assertTrue(sequence.startswith(b"\x1b]52;c;") and sequence.endswith(b"\a"))
+        copied = base64.b64decode(sequence[7:-1]).decode()
+        self.assertIn(load_all_books()[0].title, copied)
+
+    def test_quotes_tab_saves_and_removes_a_recent_quote(self) -> None:
+        quotes = [{"text": f"Words {n}", "title": f"Book {n}", "author": "A"} for n in (1, 2)]
+        (self.data_dir / "hook_state.json").write_text(json.dumps({"recent_quotes": quotes}))
+        frames = self.play(ord("c"), 9, 9, 9, ord("s"), ESC)
+        self.assertIn("Words 2", frames[4][6])
+        self.assertIn("★ Words 2", frames[5][6])
+        self.assertEqual(self.saved()["saved_quotes"], [quotes[1]])
+
+        # The saved copy is the last row and outlives the hook's own history
+        (self.data_dir / "hook_state.json").unlink()
+        frames = self.play(ord("c"), 9, 9, 9, ord("s"), ESC)
+        self.assertIn("SAVED", frames[4][5])
+        self.assertIn("★ Words 2", frames[4][6])
+        self.assertIn("No quotes yet", frames[5][7])
+        self.assertEqual(self.saved()["saved_quotes"], [])
+
+    def test_every_listed_quote_can_be_selected_and_is_shown_in_full(self) -> None:
+        longest = sorted(QUOTES, key=lambda q: -len(q.text))[:20]
+        quotes = [{"text": q.text, "title": q.book_title, "author": q.author} for q in longest]
+        self.write_state(saved_quotes=quotes)
+        (self.data_dir / "hook_state.json").write_text(json.dumps({"recent_quotes": quotes}))
+        frames = self.play(ord("c"), 9, 9, 9, *[curses.KEY_DOWN] * 39, ESC)[4:44]
+        for quote, frame in zip([*quotes[::-1], *quotes[::-1]], frames):
+            preview = " ".join(" ".join(frame[17:STATUS_ROW]).split())
+            self.assertIn(" ".join(quote["text"].split()), preview)
+            self.assertIn(f"— {quote['author']}", preview)
+
+    def test_malformed_saved_quotes_do_not_break_the_app(self) -> None:
+        good = {"text": "Kept", "title": "T", "author": "A"}
+        for value in (None, "x", {"a": 1}, [1, {"text": 5}, good]):
+            with self.subTest(value=value):
+                self.write_state(saved_quotes=value)
+                frames = self.play(10, ESC, ord("c"), 9, 9, 9, ESC)
+                self.assertIn("Kept" if isinstance(value, list) else "No quotes yet",
+                              "\n".join(frames[6]))
 
 
 class BookshelfColorTests(unittest.TestCase):
