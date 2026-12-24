@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import curses
 import random
+import signal
+import sys
 import time
 from dataclasses import dataclass, field
 
-from terminal_arcade.ui import hide_cursor, safe_addstr
+from terminal_arcade.ui import prepare_screen, safe_addstr
 
 from .storage import load_high_score, save_high_score
 
@@ -510,8 +512,18 @@ def render(stdscr, state: GameState, has_color: bool) -> None:
     stdscr.refresh()
 
 
+def persist_high_score(state: GameState) -> None:
+    if not state.high_score_dirty:
+        return
+    try:
+        save_high_score(state.high_score)
+    except OSError:
+        return
+    state.high_score_dirty = False
+
+
 def main(stdscr) -> None:
-    hide_cursor()
+    prepare_screen()
     stdscr.keypad(True)
     stdscr.nodelay(True)
     stdscr.timeout(0)
@@ -522,24 +534,37 @@ def main(stdscr) -> None:
     fill_queue(state, rng)
     state.next_kind = pop_next_kind(state, rng)
 
-    while state.running:
-        frame_start = time.monotonic()
-        if not state.started:
-            state.frame_count += 1
-        action = handle_input(stdscr, state, rng)
-        if action == "quit":
-            break
-        update(state, rng)
-        render(stdscr, state, has_color)
-        elapsed = time.monotonic() - frame_start
-        sleep_ms = max(1, int((FRAME_TIME - elapsed) * 1000))
-        curses.napms(sleep_ms)
+    try:
+        while state.running:
+            frame_start = time.monotonic()
+            if not state.started:
+                state.frame_count += 1
+            action = handle_input(stdscr, state, rng)
+            if action == "quit":
+                break
+            height, width = stdscr.getmaxyx()
+            if (height < MIN_HEIGHT or width < MIN_WIDTH) and state.started and not state.is_dead:
+                state.is_paused = True
+            update(state, rng)
+            if state.is_dead:
+                persist_high_score(state)
+            render(stdscr, state, has_color)
+            elapsed = time.monotonic() - frame_start
+            sleep_ms = max(1, int((FRAME_TIME - elapsed) * 1000))
+            curses.napms(sleep_ms)
+    finally:
+        persist_high_score(state)
 
-    if state.high_score_dirty:
-        save_high_score(state.high_score)
+
+def exit_on_hangup(*_) -> None:
+    # The kernel and the shell each send one; a second must not cut off the save.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    sys.exit(129)
 
 
 def run() -> None:
+    # A closed window sends SIGHUP, whose default action skips main's finally.
+    signal.signal(signal.SIGHUP, exit_on_hangup)
     try:
         curses.wrapper(main)
     except KeyboardInterrupt:

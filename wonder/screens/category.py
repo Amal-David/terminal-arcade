@@ -5,6 +5,7 @@ from __future__ import annotations
 import curses
 import datetime as _dt
 
+from terminal_arcade.ui import display_width
 from wonder.fetcher import (
     CATEGORIES,
     CATEGORY_ICONS,
@@ -131,7 +132,7 @@ class CategoryScreen:
             else:
                 safe_addstr(stdscr, row_y, 4, line, curses.color_pair(color_pair) | curses.A_BOLD)
                 if status_text:
-                    safe_addstr(stdscr, row_y, 4 + len(line), status_text, status_attr)
+                    safe_addstr(stdscr, row_y, 4 + display_width(line), status_text, status_attr)
 
             # Description on next row
             desc = DESCRIPTIONS.get(option, "")

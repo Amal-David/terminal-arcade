@@ -5,7 +5,7 @@ from __future__ import annotations
 import curses
 import datetime as _dt
 
-from terminal_arcade.ui import hide_cursor
+from terminal_arcade.ui import prepare_screen
 
 from wonder.fetcher import CATEGORIES, SURPRISE
 from wonder.screens.category import CategoryScreen
@@ -54,7 +54,7 @@ def _today_status(cache: dict) -> dict[str, str]:
 
 
 def main(stdscr) -> None:
-    hide_cursor()
+    prepare_screen()
     stdscr.nodelay(True)
     stdscr.timeout(120)
     init_colors()

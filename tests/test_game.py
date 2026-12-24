@@ -1,5 +1,6 @@
 import random
 import unittest
+from unittest.mock import MagicMock, patch
 
 from dino_game.assets import DINOSAUR_FRAMES, DINOSAUR_ORDER
 from dino_game.generated_svg_frames import SVG_TYRANT_FRAMES
@@ -33,6 +34,8 @@ from dino_game.game import (
     cycle_dinosaur,
     group_render_width,
     hazard_width,
+    main,
+    render,
     sample_group_gap,
     selected_dinosaur_key,
     spawn_obstacle_group,
@@ -208,3 +211,73 @@ class GameplayTests(unittest.TestCase):
         self.assertEqual(DINOSAUR_ORDER[-1], selected_dinosaur_key(state))
         self.assertTrue(choose_dinosaur(state, 0))
         self.assertEqual(DINOSAUR_ORDER[0], selected_dinosaur_key(state))
+
+
+class PauseTests(unittest.TestCase):
+    def draw(self, state: GameState) -> list:
+        stdscr = MagicMock()
+        stdscr.getmaxyx.return_value = (30, 100)
+        with patch("dino_game.game.curses.has_colors", return_value=False):
+            render(stdscr, state, SilentAudio())
+        return stdscr.addstr.call_args_list
+
+    def test_scenery_holds_still_while_paused_or_dead(self) -> None:
+        moving = GameState(started=True)
+        self.assertNotEqual(self.draw(moving), self.draw(moving))
+        for flag in ("is_paused", "is_dead"):
+            state = GameState(started=True, **{flag: True})
+            self.assertEqual(self.draw(state), self.draw(state), flag)
+
+    def play(self, state: GameState, script: dict[int, int], size) -> list[tuple[bool, bool]]:
+        """Run the real loop; return (paused, music playing) as each frame begins."""
+        frames: list[tuple[bool, bool]] = []
+        audio = MagicMock(notice=None)
+        music = False
+
+        def set_music(value: bool) -> None:
+            nonlocal music
+            music = value
+
+        audio.start_music.side_effect = lambda: set_music(True)
+        audio.stop.side_effect = lambda: set_music(False)
+        drained = True
+
+        def getch() -> int:
+            nonlocal drained
+            if drained:
+                frames.append((state.is_paused, music))
+            key = script.get(len(frames), -1) if drained else -1
+            drained = key == -1
+            return key
+
+        stdscr = MagicMock(getch=getch)
+        stdscr.getmaxyx.side_effect = lambda: size(len(frames))
+        with (
+            patch("dino_game.game.prepare_screen"),
+            patch("dino_game.game.init_colors"),
+            patch("dino_game.game.curses.has_colors", return_value=False),
+            patch("dino_game.game.curses.napms"),
+            patch("dino_game.game.load_high_score", return_value=0),
+            patch("dino_game.game.save_high_score"),
+            patch("dino_game.game.GameState", return_value=state),
+            patch("dino_game.game.AudioManager", return_value=audio),
+        ):
+            main(stdscr)
+        return frames
+
+    def test_music_stops_for_pause_and_death_and_returns_on_resume(self) -> None:
+        state = GameState()
+        script = {2: ord(" "), 10: ord("p"), 20: ord("p"), 400: ord("q")}
+        frames = self.play(state, script, lambda _frame: (30, 100))
+        self.assertEqual((False, True), frames[8])
+        self.assertEqual((True, False), frames[15])
+        self.assertEqual((False, True), frames[25])
+        self.assertTrue(state.is_dead)
+        self.assertEqual((False, False), frames[-1])
+
+    def test_small_window_pauses_until_the_player_resumes(self) -> None:
+        state = GameState(started=True)
+        frames = self.play(state, {80: ord("q")}, lambda frame: (10, 40) if frame < 40 else (30, 100))
+        self.assertEqual((True, False), frames[30])
+        self.assertEqual((True, False), frames[-1])
+        self.assertEqual(0, state.score)

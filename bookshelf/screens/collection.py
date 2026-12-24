@@ -21,19 +21,9 @@ TABS = ["Favorites", "Read", "Want to Read", "Stats"]
 class CollectionScreen:
     """User's personal book collection."""
 
-    def __init__(
-        self,
-        books: list[Book],
-        favorites: list[str],
-        read_list: list[str],
-        want_list: list[str],
-        stats: dict,
-    ):
+    def __init__(self, books: list[Book], state: dict):
         self.all_books = books
-        self.favorites = favorites
-        self.read_list = read_list
-        self.want_list = want_list
-        self.stats = stats
+        self.state = state
         self.tab_idx = 0
         self.cursor = 0
         self.scroll_offset = 0
@@ -41,11 +31,11 @@ class CollectionScreen:
     def _current_list(self) -> list[Book]:
         """Get the book list for the current tab."""
         if self.tab_idx == 0:
-            titles = set(self.favorites)
+            titles = set(self.state["favorites"])
         elif self.tab_idx == 1:
-            titles = set(self.read_list)
+            titles = set(self.state["read"])
         elif self.tab_idx == 2:
-            titles = set(self.want_list)
+            titles = set(self.state["want_to_read"])
         else:
             return []
 
@@ -76,7 +66,7 @@ class CollectionScreen:
             self.cursor = max(0, self.cursor - 1)
         elif key in (curses.KEY_DOWN, ord("j")):
             books = self._current_list()
-            self.cursor = min(len(books) - 1, self.cursor + 1)
+            self.cursor = max(0, min(len(books) - 1, self.cursor + 1))
         elif key in (10, 13, curses.KEY_ENTER):
             if self._current_list():
                 return "open"
@@ -123,11 +113,11 @@ class CollectionScreen:
         y = 6
 
         stats = [
-            ("Books Explored", str(self.stats.get("books_explored", 0))),
-            ("Quotes Seen", str(self.stats.get("quotes_seen", 0))),
-            ("Favorites", str(len(self.favorites))),
-            ("Books Read", str(len(self.read_list))),
-            ("Want to Read", str(len(self.want_list))),
+            ("Books Explored", str(self.state["books_explored"])),
+            ("Quotes Seen", str(self.state["quotes_seen"])),
+            ("Favorites", str(len(self.state["favorites"]))),
+            ("Books Read", str(len(self.state["read"]))),
+            ("Want to Read", str(len(self.state["want_to_read"]))),
             ("Total in Library", str(len(self.all_books))),
         ]
 
@@ -158,6 +148,9 @@ class CollectionScreen:
         if visible_rows <= 0:
             return
 
+        # The list shrinks when a book opened from here is unmarked
+        self.cursor = min(self.cursor, len(books) - 1)
+
         # Adjust scroll
         if self.cursor < self.scroll_offset:
             self.scroll_offset = self.cursor
@@ -177,7 +170,8 @@ class CollectionScreen:
             title_part = truncate(book.title, 35)
             author_part = truncate(book.author, 25)
 
-            line = f"  ♥ {genre_icon} {title_part:<36} {author_part}"
+            fav = "♥" if book.title in self.state["favorites"] else " "
+            line = f"  {fav} {genre_icon} {title_part:<36} {author_part}"
 
             if is_selected:
                 safe_addstr(
@@ -186,7 +180,7 @@ class CollectionScreen:
                 )
             else:
                 safe_addstr(
-                    stdscr, row_y, 2, "♥",
+                    stdscr, row_y, 2, fav,
                     curses.color_pair(FAVORITE_HEART) | curses.A_BOLD,
                 )
                 safe_addstr(

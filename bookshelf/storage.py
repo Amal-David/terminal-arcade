@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
+from typing import Callable
 
-from terminal_arcade.platform import app_data_dir, atomic_write_json
+from terminal_arcade.platform import app_data_dir, atomic_write_json, locked_json_update
 
 APP_DIR_NAME = "bookshelf"
 STATE_FILE = "state.json"
@@ -14,7 +16,6 @@ CONFIG_FILE = "config.json"
 DEFAULT_CONFIG = {
     "quote_cadence": 5,
     "context_matching": True,
-    "preferred_genres": ["motivation", "startup", "romance"],
 }
 
 DEFAULT_STATE = {
@@ -36,12 +37,12 @@ def _load_json(filename: str, defaults: dict, base_dir: Path | None = None) -> d
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
-            return dict(defaults)
-        merged = dict(defaults)
+            return copy.deepcopy(defaults)
+        merged = copy.deepcopy(defaults)
         merged.update(payload)
         return merged
     except (FileNotFoundError, OSError, json.JSONDecodeError, TypeError, ValueError):
-        return dict(defaults)
+        return copy.deepcopy(defaults)
 
 
 def _save_json(filename: str, payload: dict, base_dir: Path | None = None) -> None:
@@ -53,10 +54,6 @@ def load_state(base_dir: Path | None = None) -> dict:
     return _load_json(STATE_FILE, DEFAULT_STATE, base_dir)
 
 
-def save_state(state: dict, base_dir: Path | None = None) -> None:
-    _save_json(STATE_FILE, state, base_dir)
-
-
 def load_config(base_dir: Path | None = None) -> dict:
     return _load_json(CONFIG_FILE, DEFAULT_CONFIG, base_dir)
 
@@ -65,39 +62,46 @@ def save_config(config: dict, base_dir: Path | None = None) -> None:
     _save_json(CONFIG_FILE, config, base_dir)
 
 
-def toggle_favorite(title: str, base_dir: Path | None = None) -> bool:
-    """Toggle a book in favorites. Returns True if added, False if removed."""
-    state = load_state(base_dir)
-    if title in state["favorites"]:
-        state["favorites"].remove(title)
-        added = False
-    else:
-        state["favorites"].append(title)
-        added = True
-    save_state(state, base_dir)
-    return added
+def _update_state(update: Callable[[dict], None], base_dir: Path | None = None) -> dict:
+    """Apply one change to the saved state, keeping other windows' changes."""
+
+    def apply(state: dict) -> dict:
+        for key, value in copy.deepcopy(DEFAULT_STATE).items():
+            state.setdefault(key, value)
+        update(state)
+        return state
+
+    return locked_json_update(
+        data_dir(base_dir) / STATE_FILE, DEFAULT_STATE, apply, indent=2
+    )
 
 
-def mark_read(title: str, base_dir: Path | None = None) -> None:
-    state = load_state(base_dir)
-    if title not in state["read"]:
-        state["read"].append(title)
-    if title in state["want_to_read"]:
-        state["want_to_read"].remove(title)
-    save_state(state, base_dir)
+def set_mark(mark: str, title: str, on: bool, base_dir: Path | None = None) -> dict:
+    """Add or remove a title in "favorites", "read" or "want_to_read".
 
+    Read and want-to-read exclude each other. Returns the saved state.
+    """
+    opposite = {"read": "want_to_read", "want_to_read": "read"}.get(mark)
 
-def mark_want_to_read(title: str, base_dir: Path | None = None) -> None:
-    state = load_state(base_dir)
-    if title not in state["want_to_read"]:
-        state["want_to_read"].append(title)
-    save_state(state, base_dir)
+    def update(state: dict) -> None:
+        if not on:
+            state[mark] = [t for t in state[mark] if t != title]
+            return
+        if title not in state[mark]:
+            state[mark].append(title)
+        if opposite:
+            state[opposite] = [t for t in state[opposite] if t != title]
+
+    return _update_state(update, base_dir)
 
 
 def increment_stats(
     books_explored: int = 0, quotes_seen: int = 0, base_dir: Path | None = None
-) -> None:
-    state = load_state(base_dir)
-    state["books_explored"] = state.get("books_explored", 0) + books_explored
-    state["quotes_seen"] = state.get("quotes_seen", 0) + quotes_seen
-    save_state(state, base_dir)
+) -> dict:
+    """Add to the reading counters. Returns the saved state."""
+
+    def update(state: dict) -> None:
+        state["books_explored"] += books_explored
+        state["quotes_seen"] += quotes_seen
+
+    return _update_state(update, base_dir)

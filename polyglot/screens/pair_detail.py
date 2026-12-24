@@ -7,7 +7,7 @@ import textwrap
 
 from polyglot.data.pairs import LanguagePair, PhraseEntry
 from polyglot.ui.widgets import draw_box, init_colors, safe_addstr
-from terminal_arcade.ui import hide_cursor
+from terminal_arcade.ui import clip_to_width, display_width, prepare_screen
 
 CATEGORY_TABS = ("script", "vocab", "phrase", "sentence")
 QUIT_KEYS = {ord("q"), ord("Q"), 27}
@@ -97,13 +97,12 @@ def _render(
 
         y = box_top + 1 + row
         x = 4
-        safe_addstr(stdscr, y, x, target, target_attr)
-        cursor = x + min(20, len(target))
-        safe_addstr(stdscr, y, cursor, source, source_attr)
-        cursor += len(source)
-        safe_addstr(stdscr, y, cursor, pron, pron_attr)
-        cursor += len(pron)
-        safe_addstr(stdscr, y, cursor, sub, curses.A_DIM)
+        right = width - 4
+        safe_addstr(stdscr, y, x, clip_to_width(target, right - x), target_attr)
+        cursor = x + max(20, display_width(target))
+        for text, attr in ((source, source_attr), (pron, pron_attr), (sub, curses.A_DIM)):
+            safe_addstr(stdscr, y, cursor, clip_to_width(text, right - cursor), attr)
+            cursor += display_width(text)
 
     if len(phrases) > inner_h:
         scroll_info = f"  {scroll + 1}-{min(scroll + inner_h, len(phrases))}/{len(phrases)}  "
@@ -117,7 +116,7 @@ def _render(
 
 def open_detail(stdscr, pair: LanguagePair) -> str:
     """Returns one of 'back', 'install', 'cadence', 'print'."""
-    hide_cursor()
+    prepare_screen()
     stdscr.keypad(True)
     stdscr.timeout(150)
     has_color = init_colors()

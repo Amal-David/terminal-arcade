@@ -5,7 +5,7 @@ from __future__ import annotations
 import curses
 import sys
 
-from terminal_arcade.ui import hide_cursor
+from terminal_arcade.ui import prepare_screen
 
 from bookshelf.data.books import Book, load_all_books
 from bookshelf.data.quotes import QUOTES
@@ -13,14 +13,7 @@ from bookshelf.screens.book_detail import BookDetailScreen
 from bookshelf.screens.collection import CollectionScreen
 from bookshelf.screens.search import SearchScreen
 from bookshelf.screens.shelf import ShelfScreen
-from bookshelf.storage import (
-    increment_stats,
-    load_state,
-    mark_read,
-    mark_want_to_read,
-    save_state,
-    toggle_favorite,
-)
+from bookshelf.storage import increment_stats, load_state, set_mark
 from bookshelf.ui.colors import init_colors
 from bookshelf.ui.widgets import draw_help_overlay
 
@@ -30,18 +23,24 @@ MIN_HEIGHT = 24
 HELP_BINDINGS = [
     ("↑/↓ j/k", "Navigate books"),
     ("Enter/→", "Open book"),
-    ("Esc/← q", "Back / Quit"),
+    ("Esc q", "Back / Quit"),
     ("Tab", "Cycle genre filter"),
     ("/", "Search books"),
     ("f", "Toggle favorite"),
     ("c", "My collection"),
     ("r", "Random book"),
     ("←/→ n/p", "Browse quotes (detail)"),
-    ("m", "Mark as read (detail)"),
-    ("w", "Want to read (detail)"),
+    ("m", "Read on/off (detail)"),
+    ("w", "Want to read on/off (detail)"),
     ("PgUp/PgDn", "Scroll fast"),
     ("?", "This help"),
 ]
+
+MARK_ACTIONS = {
+    "toggle_fav": "favorites",
+    "toggle_read": "read",
+    "toggle_want": "want_to_read",
+}
 
 
 def _quotes_for_book(book: Book) -> list:
@@ -51,7 +50,7 @@ def _quotes_for_book(book: Book) -> list:
 
 def main(stdscr) -> None:
     # Setup
-    hide_cursor()
+    prepare_screen()
     stdscr.nodelay(True)
     stdscr.timeout(50)  # 20 FPS
     init_colors()
@@ -59,12 +58,9 @@ def main(stdscr) -> None:
     # Load data
     all_books = load_all_books()
     state = load_state()
-    favorites = list(state.get("favorites", []))
-    read_list = list(state.get("read", []))
-    want_list = list(state.get("want_to_read", []))
 
     # Screen stack
-    shelf = ShelfScreen(all_books, favorites)
+    shelf = ShelfScreen(all_books, state)
     screen_stack: list = [shelf]
     show_help = False
 
@@ -105,96 +101,32 @@ def main(stdscr) -> None:
             show_help = False
             continue
 
-        # Dispatch to current screen
-        if isinstance(current, ShelfScreen):
-            action = current.handle_input(key)
+        action = current.handle_input(key)
 
-            if action == "quit":
-                break
-            elif action == "open":
-                book = current.selected_book()
-                if book:
-                    quotes = _quotes_for_book(book)
-                    detail = BookDetailScreen(book, quotes, favorites)
-                    screen_stack.append(detail)
-                    increment_stats(books_explored=1)
-            elif action == "search":
-                search = SearchScreen(all_books)
-                screen_stack.append(search)
-            elif action == "collection":
-                stats = load_state()
-                coll = CollectionScreen(
-                    all_books, favorites, read_list, want_list, stats
-                )
-                screen_stack.append(coll)
-            elif action == "random":
-                book = current.random_book()
-                if book:
-                    quotes = _quotes_for_book(book)
-                    detail = BookDetailScreen(book, quotes, favorites)
-                    screen_stack.append(detail)
-                    increment_stats(books_explored=1)
-            elif action == "toggle_fav":
-                _sync_favorites(favorites)
-            elif action == "help":
-                show_help = True
-
-        elif isinstance(current, BookDetailScreen):
-            action = current.handle_input(key)
-
-            if action == "back":
-                screen_stack.pop()
-            elif action == "toggle_fav":
-                _sync_favorites(favorites)
-            elif action == "mark_read":
-                mark_read(current.book.title)
-                if current.book.title not in read_list:
-                    read_list.append(current.book.title)
-                if current.book.title in want_list:
-                    want_list.remove(current.book.title)
-            elif action == "mark_want":
-                mark_want_to_read(current.book.title)
-                if current.book.title not in want_list:
-                    want_list.append(current.book.title)
-            # Track quote views
-            if action is None and key in (curses.KEY_RIGHT, ord("n"), ord("N")):
-                increment_stats(quotes_seen=1)
-
-        elif isinstance(current, SearchScreen):
-            action = current.handle_input(key)
-
-            if action == "back":
-                screen_stack.pop()
-            elif action == "open":
-                book = current.selected_book()
-                if book:
-                    quotes = _quotes_for_book(book)
-                    detail = BookDetailScreen(book, quotes, favorites)
-                    screen_stack.append(detail)
-                    increment_stats(books_explored=1)
-
-        elif isinstance(current, CollectionScreen):
-            action = current.handle_input(key)
-
-            if action == "back":
-                screen_stack.pop()
-            elif action == "open":
-                book = current.selected_book()
-                if book:
-                    quotes = _quotes_for_book(book)
-                    detail = BookDetailScreen(book, quotes, favorites)
-                    screen_stack.append(detail)
-                    increment_stats(books_explored=1)
-
-    # Save state on exit
-    _sync_favorites(favorites)
-
-
-def _sync_favorites(favorites: list[str]) -> None:
-    """Persist favorites to disk."""
-    state = load_state()
-    state["favorites"] = list(favorites)
-    save_state(state)
+        if action == "quit":
+            break
+        elif action == "back":
+            screen_stack.pop()
+        elif action in ("open", "random"):
+            book = current.random_book() if action == "random" else current.selected_book()
+            if book:
+                state.update(increment_stats(books_explored=1))
+                screen_stack.append(BookDetailScreen(book, _quotes_for_book(book), state))
+        elif action == "search":
+            screen_stack.append(SearchScreen(all_books))
+        elif action == "collection":
+            state.update(load_state())
+            screen_stack.append(CollectionScreen(all_books, state))
+        elif action in MARK_ACTIONS:
+            mark = MARK_ACTIONS[action]
+            title = current.selected_book().title
+            state.update(set_mark(mark, title, title not in state[mark]))
+        elif action == "help":
+            show_help = True
+        elif isinstance(current, BookDetailScreen) and key in (
+            curses.KEY_RIGHT, ord("n"), ord("N")
+        ):
+            state.update(increment_stats(quotes_seen=1))
 
 
 def run() -> None:

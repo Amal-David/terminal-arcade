@@ -76,6 +76,8 @@ def draw_help_overlay(stdscr, bindings: list[tuple[str, str]]) -> None:
     start_x = max(0, (w - box_w) // 2)
 
     draw_box(stdscr, start_y, start_x, box_h, box_w, curses.color_pair(FRAME))
+    for row in range(1, box_h - 1):
+        safe_addstr(stdscr, start_y + row, start_x + 1, " " * (box_w - 2))
 
     title = " Help "
     safe_addstr(

@@ -27,6 +27,7 @@ def main() -> int:
     pairs = ALL_PAIRS
     entries = build_entries()
     readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    bookshelf_readme = (PROJECT_ROOT / "bookshelf" / "README.md").read_text(encoding="utf-8")
     polyglot_readme = (PROJECT_ROOT / "polyglot" / "README.md").read_text(encoding="utf-8")
     pyproject = (PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
@@ -42,6 +43,11 @@ def main() -> int:
         failures.append(
             f"polyglot/README.md does not advertise {POLYGLOT_PAIR_COUNT} language pairs"
         )
+    if f"{BOOK_COUNT} curated books" not in bookshelf_readme:
+        failures.append(f"bookshelf/README.md does not advertise {BOOK_COUNT} curated books")
+    genre_count = len({book.genre for book in books})
+    if f"{genre_count} genres" not in bookshelf_readme:
+        failures.append(f"bookshelf/README.md does not advertise {genre_count} genres")
 
     categories = [entry.category for entry in entries]
     if categories != [GAME_CATEGORY] * 6 + [AMBIENT_CATEGORY] * 3:
@@ -56,8 +62,13 @@ def main() -> int:
     if "Windows is not currently supported." not in readme:
         failures.append("README does not state the Windows support policy")
     for stale_instruction in ("```powershell", "py -m", "| Windows |", "# Windows"):
-        if stale_instruction in readme:
-            failures.append(f"README still contains Windows instructions: {stale_instruction}")
+        for name, text in (
+            ("README.md", readme),
+            ("bookshelf/README.md", bookshelf_readme),
+            ("polyglot/README.md", polyglot_readme),
+        ):
+            if stale_instruction in text:
+                failures.append(f"{name} still contains Windows instructions: {stale_instruction}")
 
     if failures:
         for failure in failures:

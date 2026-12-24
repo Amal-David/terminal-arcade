@@ -25,9 +25,9 @@ from bookshelf.ui.widgets import (
 class ShelfScreen:
     """Main bookshelf browsing screen."""
 
-    def __init__(self, books: list[Book], favorites: list[str]):
+    def __init__(self, books: list[Book], state: dict):
         self.all_books = books
-        self.favorites = favorites
+        self.state = state
         self.genre_idx = 0  # index into GENRE_ORDER
         self.cursor = 0
         self.scroll_offset = 0
@@ -59,7 +59,7 @@ class ShelfScreen:
     def handle_input(self, key: int) -> str | None:
         """Handle input. Returns action string or None.
 
-        Actions: 'open', 'search', 'collection', 'random', 'help', 'quit'
+        Actions: 'open', 'search', 'collection', 'random', 'toggle_fav', 'help', 'quit'
         """
         if key in (ord("q"), ord("Q"), 27):
             return "quit"
@@ -91,12 +91,7 @@ class ShelfScreen:
         elif key in (ord("r"), ord("R")):
             return "random"
         elif key in (ord("f"), ord("F")):
-            book = self.selected_book()
-            if book:
-                if book.title in self.favorites:
-                    self.favorites.remove(book.title)
-                else:
-                    self.favorites.append(book.title)
+            if self.filtered:
                 return "toggle_fav"
         elif key == ord("?"):
             return "help"
@@ -120,10 +115,25 @@ class ShelfScreen:
         # Genre tabs
         tab_y = start_y + len(TITLE_ART) + 1
         if tab_y < h - 2:
+            count_text = f"({len(self.filtered)} books)"
+            count_x = w - len(count_text) - 2
+            safe_addstr(stdscr, tab_y, count_x, count_text, curses.A_DIM)
+
+            # Drop leading tabs until the active one fits left of the count
+            labels = [f" {GENRE_ICONS.get(g, '●')} {g.title()} " for g in GENRE_ORDER]
+            tab_end = count_x - 2
+            first = 0
+            while 2 + sum(len(s) + 1 for s in labels[first:self.genre_idx + 1]) > tab_end:
+                first += 1
+            if first:
+                safe_addstr(stdscr, tab_y, 0, "‹", curses.A_DIM)
+
             tab_x = 2
-            for i, genre in enumerate(GENRE_ORDER):
-                icon = GENRE_ICONS.get(genre, "●")
-                label = f" {icon} {genre.title()} "
+            for i, genre in enumerate(GENRE_ORDER[first:], first):
+                label = labels[i]
+                if tab_x + len(label) > tab_end:
+                    safe_addstr(stdscr, tab_y, tab_end, "›", curses.A_DIM)
+                    break
                 if i == self.genre_idx:
                     attr = curses.A_REVERSE | curses.A_BOLD
                     if genre in GENRE_COLORS:
@@ -136,10 +146,6 @@ class ShelfScreen:
                         attr |= curses.color_pair(GENRE_COLORS[genre])
                 safe_addstr(stdscr, tab_y, tab_x, label, attr)
                 tab_x += len(label) + 1
-
-            # Book count
-            count_text = f"  ({len(self.filtered)} books)"
-            safe_addstr(stdscr, tab_y, tab_x, count_text, curses.A_DIM)
 
         # Separator
         sep_y = tab_y + 1
@@ -174,10 +180,14 @@ class ShelfScreen:
 
             # Build the line
             genre_icon = GENRE_ICONS.get(book.genre, "●")
-            fav = "♥" if book.title in self.favorites else " "
+            fav = "♥" if book.title in self.state["favorites"] else " "
             title_part = truncate(book.title, 35)
             author_part = truncate(book.author, 25)
             year_part = str(book.year)
+            if book.title in self.state["read"]:
+                year_part = f"{year_part:<5}Read"
+            elif book.title in self.state["want_to_read"]:
+                year_part = f"{year_part:<5}Want"
 
             # Compose line parts
             prefix = f"  {fav} {genre_icon} "

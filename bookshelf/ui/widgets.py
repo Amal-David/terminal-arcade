@@ -8,7 +8,6 @@ from bookshelf.ui.colors import (
     BODY_TEXT,
     FAVORITE_HEART,
     GENRE_COLORS,
-    MOOD_TAG,
     SHELF_FRAME,
     TITLE_HIGHLIGHT,
 )
@@ -63,17 +62,6 @@ def draw_genre_badge(stdscr, y: int, x: int, genre: str) -> None:
     color = GENRE_COLORS.get(genre, BODY_TEXT)
     label = f" {icon} {genre.title()} "
     safe_addstr(stdscr, y, x, label, curses.color_pair(color) | curses.A_BOLD)
-
-
-def draw_mood_tags(stdscr, y: int, x: int, moods: list[str], max_width: int) -> None:
-    """Draw mood tags in a row."""
-    col = x
-    for mood in moods:
-        tag = f" {mood} "
-        if col + len(tag) + 1 > x + max_width:
-            break
-        safe_addstr(stdscr, y, col, tag, curses.color_pair(MOOD_TAG) | curses.A_DIM)
-        col += len(tag) + 1
 
 
 def draw_heart(stdscr, y: int, x: int, filled: bool) -> None:

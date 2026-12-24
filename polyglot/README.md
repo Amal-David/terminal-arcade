@@ -56,6 +56,17 @@ python3 -m polyglot.skill.installer set-pair en-ja       # switch pair without r
 python3 -m polyglot.skill.installer uninstall            # remove the Claude hook
 ```
 
+### Codex Desktop
+
+For Codex Desktop, install the standalone plugin (skill + Stop hook, phrases surface in the app UI):
+
+```bash
+codex plugin marketplace add Amal-David/polyglot
+codex plugin add polyglot@polyglot
+```
+
+Restart Codex Desktop after installing. Don't combine the plugin and the `notify` hook below, or you'll get doubled phrases.
+
 ### Manual Fallback
 
 If the installer can't write the file, add to `~/.claude/settings.json`:
@@ -100,6 +111,8 @@ python3 -m polyglot.skill.cadence 10 --both    # both
 **No phrases appearing** — confirm a pair is active: `python3 -m polyglot.skill.installer status` should show a non-empty `Active pair`. The hook fires every 5 tool calls by default. Verify the hook entry exists in `~/.claude/settings.json`.
 
 **Want to switch language without re-confirming the JSON change** — open polyglot and pick a new pair (the active pair flips silently), or run `python3 -m polyglot.skill.installer set-pair en-ja`.
+
+**Running Bookshelf's hook too?** Each cabinet keeps its own independent counter, so with both installed you can occasionally get a phrase and a quote on the same tool call. Raise either cadence if that's too chatty.
 
 ## License
 

@@ -7,7 +7,7 @@ import curses
 from polyglot.data.content_loader import ALL_PAIRS
 from polyglot.data.pairs import LanguagePair
 from polyglot.ui.widgets import draw_box, init_colors, safe_addstr
-from terminal_arcade.ui import hide_cursor
+from terminal_arcade.ui import prepare_screen
 
 GRID_COLS = 4
 GRID_ROWS = 5
@@ -21,6 +21,11 @@ INSTALL_KEYS = {ord("i"), ord("I")}
 CADENCE_KEYS = {ord("c"), ord("C")}
 NEXT_PAGE_KEYS = {curses.KEY_NPAGE, ord("n"), ord("N"), ord(">"), ord(".")}
 PREV_PAGE_KEYS = {curses.KEY_PPAGE, ord("p"), ord("P"), ord("<"), ord(",")}
+
+
+def _fit(text: str, width: int) -> str:
+    """Clip to width with an ellipsis so truncation reads as intentional."""
+    return text if len(text) <= width else text[: width - 1] + "…"
 
 
 def _draw_cell(
@@ -47,8 +52,8 @@ def _draw_cell(
     status_attr = curses.color_pair(3) | curses.A_BOLD if has_color else curses.A_BOLD
 
     line1 = f"{flag}  {pair.source_lang} → {pair.target_lang}"
-    safe_addstr(stdscr, y + 1, x + 2, line1[: CELL_WIDTH - 4], label_attr)
-    safe_addstr(stdscr, y + 2, x + 2, pair.display_native[: CELL_WIDTH - 4], native_attr)
+    safe_addstr(stdscr, y + 1, x + 2, _fit(line1, CELL_WIDTH - 4), label_attr)
+    safe_addstr(stdscr, y + 2, x + 2, _fit(pair.display_native, CELL_WIDTH - 4), native_attr)
     badge = "● active" if active else ""
     if badge:
         safe_addstr(stdscr, y + 3, x + 2, badge, status_attr)
@@ -161,7 +166,7 @@ def _jump_page(selected: int, delta: int) -> int:
 
 def open_grid(stdscr, *, initial: int = 0, status_line: str = "") -> tuple[str, int]:
     """Returns (action, idx) where action ∈ {'quit', 'open', 'install', 'cadence'}."""
-    hide_cursor()
+    prepare_screen()
     stdscr.keypad(True)
     stdscr.timeout(150)
     has_color = init_colors()

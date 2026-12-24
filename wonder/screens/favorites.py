@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import curses
 
+from terminal_arcade.ui import display_width
 from wonder.fetcher import CATEGORY_ICONS, CATEGORY_LABELS
 from wonder.ui.colors import (
     BODY_TEXT,
@@ -89,7 +90,7 @@ class FavoritesScreen:
                 safe_addstr(stdscr, row_y, 2, (head + tail).ljust(w - 4), attr)
             else:
                 safe_addstr(stdscr, row_y, 2, head, curses.color_pair(color) | curses.A_BOLD)
-                safe_addstr(stdscr, row_y, 2 + len(head), tail, curses.color_pair(BODY_TEXT))
+                safe_addstr(stdscr, row_y, 2 + display_width(head), tail, curses.color_pair(BODY_TEXT))
 
         if len(self.favorites) > visible_rows:
             pos = f"[{self.cursor + 1}/{len(self.favorites)}]"

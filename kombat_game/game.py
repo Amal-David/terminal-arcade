@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from typing import Literal
 
-from terminal_arcade.ui import hide_cursor, safe_addstr
+from terminal_arcade.ui import prepare_screen, safe_addstr
 
 FPS = 20
 FRAME_TIME = 1.0 / FPS
@@ -19,6 +19,10 @@ MIN_WIDTH = 118
 MIN_HEIGHT = 38
 ARENA_WIDTH = 100
 MIN_FIGHTER_GAP = 18
+# Must leave fighters at MIN_FIGHTER_GAP within the shortest reach: Nyx's throw, 5.
+BODY_WIDTH = 13
+# Chance per frame. A fixed interval would phase-lock with attack and stun lengths.
+CPU_DECISION_CHANCE = 0.092
 ROUND_SECONDS = 70
 ROUND_FRAMES = ROUND_SECONDS * FPS
 METER_MAX = 100
@@ -678,7 +682,8 @@ def mirror_sprite(sprite: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def fighter_distance(state: CombatState) -> int:
-    return abs(state.enemy.x - state.player.x)
+    """Return the gap between bodies, which is what attack reach is measured against."""
+    return abs(state.enemy.x - state.player.x) - BODY_WIDTH
 
 
 def update_facing(state: CombatState) -> None:
@@ -790,7 +795,7 @@ def start_attack(state: CombatState, side: Side, attack: AttackName) -> bool:
     else:
         state.message = f"{attacker.spec.name} whiffs {spec.label}."
         state.message_timer = FPS
-        _add_effect(state, "whiff", attacker.x + attacker.facing * reach, 0)
+        _add_effect(state, "whiff", attacker.x + attacker.facing * (BODY_WIDTH // 2 + reach), 0)
     return True
 
 
@@ -912,7 +917,7 @@ def choose_cpu_action(state: CombatState, rng: random.Random | None = None) -> s
     if distance > best_basic_reach + enemy.spec.reach_bonus:
         return "advance"
     roll = rng.random()
-    if distance <= 7 and roll < 0.18:
+    if distance <= ATTACKS["throw"].reach + enemy.spec.reach_bonus and roll < 0.18:
         return "throw"
     if roll < 0.30:
         return "low_kick"
@@ -947,7 +952,8 @@ def update_state(state: CombatState, rng: random.Random | None = None) -> None:
     if state.phase != "playing":
         return
 
-    apply_cpu_action(state, choose_cpu_action(state, rng))
+    if (rng or random).random() < CPU_DECISION_CHANCE:
+        apply_cpu_action(state, choose_cpu_action(state, rng))
     tick_fighter(state.player)
     tick_fighter(state.enemy)
     _tick_effects(state)
@@ -1272,7 +1278,7 @@ def _handle_play_key(state: CombatState, key: int) -> CombatState:
 
 
 def main(stdscr) -> None:
-    hide_cursor()
+    prepare_screen()
     stdscr.keypad(True)
     stdscr.timeout(20)
     has_color = init_colors()
@@ -1283,13 +1289,14 @@ def main(stdscr) -> None:
     last_tick = time.monotonic()
 
     while True:
-        height, width = stdscr.getmaxyx()
         key = stdscr.getch()
+        height, width = stdscr.getmaxyx()
+        too_small = height < MIN_HEIGHT or width < MIN_WIDTH
 
         if state is None:
             if key in QUIT_KEYS:
                 return
-            if height >= MIN_HEIGHT and width >= MIN_WIDTH:
+            if not too_small:
                 if key in MOVE_LEFT_KEYS:
                     selected = select_fighter(selected, -1, roster)
                 elif key in MOVE_RIGHT_KEYS:
@@ -1303,13 +1310,16 @@ def main(stdscr) -> None:
             time.sleep(0.01)
             continue
 
-        if key != -1:
+        if key != -1 and (not too_small or key in QUIT_KEYS):
             state = _handle_play_key(state, key)
             if not state.running:
                 return
 
         now = time.monotonic()
-        last_tick = _advance_fixed_timestep(state, rng, last_tick, now)
+        if too_small:
+            last_tick = now
+        else:
+            last_tick = _advance_fixed_timestep(state, rng, last_tick, now)
 
         render_game(stdscr, state, has_color)
         time.sleep(0.005)

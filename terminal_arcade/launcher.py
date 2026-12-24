@@ -14,7 +14,7 @@ from terminal_arcade.catalog import (
     GAME_CATEGORY,
     POLYGLOT_PAIR_COUNT,
 )
-from terminal_arcade.ui import hide_cursor, safe_addstr
+from terminal_arcade.ui import prepare_screen, safe_addstr
 
 MIN_WIDTH = 80
 MIN_HEIGHT = 28
@@ -202,7 +202,7 @@ def build_entries() -> list[ArcadeEntry]:
             category=GAME_CATEGORY,
             subtitle="Rule-based strategy duel",
             blurb="Play White against a built-in engine on a full-screen pixel board with denser piece sprites and legal-move hints.",
-            controls="Arrows or hjkl move cursor  |  Space/Enter select  |  X cancel  |  undo/new/resign",
+            controls="Arrows move cursor  |  Space/Enter select  |  X cancel  |  undo/new/resign",
             min_size=(108, 48),
             launch=launch_chess,
         ),
@@ -439,7 +439,7 @@ def render(stdscr, entries: list[ArcadeEntry], selected: int, has_color: bool) -
 
 def launcher_main(stdscr, entries: list[ArcadeEntry], initial_index: int = 0) -> int | None:
     """Run the curses launcher and return the selected entry index."""
-    hide_cursor()
+    prepare_screen()
     stdscr.keypad(True)
     stdscr.timeout(100)
     has_color = init_colors()

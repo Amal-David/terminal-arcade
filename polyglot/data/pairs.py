@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from importlib import import_module
 
 
 # Categories used across all language pair modules. The TUI and tests rely on
@@ -79,3 +81,23 @@ class LanguagePair:
     @property
     def display_native(self) -> str:
         return self.target_native or self.target_lang
+
+
+_PAIR_ID_PATTERN = re.compile(r"[a-z]{2,3}-[a-z]{2,3}")
+
+
+def load_pair(pair_id: str) -> LanguagePair | None:
+    """Import a single pair module by id without loading the full registry.
+
+    The ambient hook runs on every tool call; importing all 70 pair modules
+    via content_loader costs ~120ms per invocation, so the hook path loads
+    only the active pair's module.
+    """
+    if not pair_id or not _PAIR_ID_PATTERN.fullmatch(pair_id):
+        return None
+    try:
+        module = import_module(f"polyglot.data.pair_{pair_id.replace('-', '_')}")
+    except ImportError:
+        return None
+    pair = getattr(module, "PAIR", None)
+    return pair if isinstance(pair, LanguagePair) else None

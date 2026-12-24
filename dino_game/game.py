@@ -5,7 +5,7 @@ import random
 import time
 from dataclasses import dataclass, field
 
-from terminal_arcade.ui import hide_cursor, safe_addstr
+from terminal_arcade.ui import prepare_screen, safe_addstr
 
 from .assets import (
     BIOME_BACKDROP_TILES,
@@ -511,7 +511,6 @@ def handle_input(stdscr, state: GameState, audio: AudioManager) -> str | None:
             audio.play("menu")
         if has_jump or has_restart:
             state.started = True
-            audio.start_music()
             audio.play("menu")
         return None
 
@@ -894,8 +893,9 @@ def render_roar_meter(stdscr, state: GameState, width: int, has_color: bool) -> 
 def render_ground(stdscr, state: GameState, ground_y: int, width: int) -> None:
     ground = BIOME_GROUNDS[state.current_biome]
     pattern = ground["rough"] if state.ground_rough else ground["flat"]
-    state.ground_offset = (state.ground_offset + state.speed) % len(pattern)
-    state.ground_segment_remaining -= state.speed
+    if not (state.is_paused or state.is_dead):
+        state.ground_offset = (state.ground_offset + state.speed) % len(pattern)
+        state.ground_segment_remaining -= state.speed
     if state.ground_segment_remaining <= 0:
         state.ground_rough = random.random() < 0.45
         state.ground_segment_remaining = len(pattern)
@@ -949,7 +949,7 @@ def render_game_over(stdscr, state: GameState, height: int, width: int, has_colo
 
 
 def main(stdscr) -> None:
-    hide_cursor()
+    prepare_screen()
 
     stdscr.nodelay(True)
     stdscr.timeout(0)
@@ -964,9 +964,6 @@ def main(stdscr) -> None:
             frame_start = time.monotonic()
             state.frame_count += 1
 
-            height, width = stdscr.getmaxyx()
-            ground_y = height - 3
-
             action = handle_input(stdscr, state, audio)
             if action == "quit":
                 if state.high_score_dirty:
@@ -977,6 +974,11 @@ def main(stdscr) -> None:
                 break
             if action == "restart":
                 reset_state(state)
+
+            height, width = stdscr.getmaxyx()
+            ground_y = height - 3
+            if (height < MIN_HEIGHT or width < MIN_WIDTH) and state.started and not state.is_dead:
+                state.is_paused = True
 
             if state.started and not state.is_dead and not state.is_paused:
                 state.running_frames += 1
@@ -996,6 +998,11 @@ def main(stdscr) -> None:
                 else:
                     update_score(state, audio)
                     update_difficulty(state, audio)
+
+            if state.started and not state.is_dead and not state.is_paused:
+                audio.start_music()
+            else:
+                audio.stop()
 
             render(stdscr, state, audio)
 

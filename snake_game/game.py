@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import curses
 import random
+import signal
+import sys
 import time
 from dataclasses import dataclass, field
 
-from terminal_arcade.ui import hide_cursor, safe_addstr
+from terminal_arcade.ui import prepare_screen, safe_addstr
 
 from .storage import load_high_score, save_high_score
 
@@ -32,6 +34,8 @@ BONUS_SPAWN_CHANCE = 0.15
 BONUS_LIFETIME = 120  # frames (~6 seconds)
 
 SCORE_FLASH_FRAMES = 8
+
+MAX_QUEUED_TURNS = 2
 
 MIN_WIDTH = 50
 MIN_HEIGHT = 20
@@ -96,7 +100,7 @@ class GameState:
     grid_h: int = 20
     snake: list[tuple[int, int]] = field(default_factory=list)
     direction: tuple[int, int] = field(default_factory=lambda: RIGHT)
-    next_direction: tuple[int, int] = field(default_factory=lambda: RIGHT)
+    turns: list[tuple[int, int]] = field(default_factory=list)
     food: tuple[int, int] = field(default_factory=lambda: (0, 0))
     bonus_food: tuple[int, int] | None = None
     bonus_timer: int = 0
@@ -152,7 +156,8 @@ def spawn_bonus(state: GameState) -> tuple[int, int] | None:
 
 
 def move_snake(state: GameState) -> None:
-    state.direction = state.next_direction
+    if state.turns:
+        state.direction = state.turns.pop(0)
     hx, hy = state.snake[0]
     dx, dy = state.direction
     new_head = (hx + dx, hy + dy)
@@ -247,7 +252,7 @@ def handle_input(stdscr, state: GameState) -> str | None:
     has_quit = False
     has_start = False
     has_pause = False
-    new_dir = None
+    new_dirs = []
 
     for key in keys:
         if key in (ord("q"), ord("Q"), 27):  # Q or Esc
@@ -257,13 +262,13 @@ def handle_input(stdscr, state: GameState) -> str | None:
         elif key in (ord("p"), ord("P")):
             has_pause = True
         elif key in (curses.KEY_UP, ord("w"), ord("W")):
-            new_dir = UP
+            new_dirs.append(UP)
         elif key in (curses.KEY_DOWN, ord("s"), ord("S")):
-            new_dir = DOWN
+            new_dirs.append(DOWN)
         elif key in (curses.KEY_LEFT, ord("a"), ord("A")):
-            new_dir = LEFT
+            new_dirs.append(LEFT)
         elif key in (curses.KEY_RIGHT, ord("d"), ord("D")):
-            new_dir = RIGHT
+            new_dirs.append(RIGHT)
 
     if has_quit:
         return "quit"
@@ -286,9 +291,11 @@ def handle_input(stdscr, state: GameState) -> str | None:
     if state.is_paused:
         return None
 
-    # Direction change — no 180° reversals
-    if new_dir and new_dir != OPPOSITES.get(state.direction):
-        state.next_direction = new_dir
+    # No 180° reversals; repeats are skipped so a held key cannot fill the queue
+    for new_dir in new_dirs:
+        heading = state.turns[-1] if state.turns else state.direction
+        if len(state.turns) < MAX_QUEUED_TURNS and new_dir not in (heading, OPPOSITES[heading]):
+            state.turns.append(new_dir)
 
     return None
 
@@ -469,8 +476,18 @@ def render(stdscr, state: GameState, has_color: bool) -> None:
 
 # ── Main Loop ────────────────────────────────────────────────────────────────
 
+def persist_high_score(state: GameState) -> None:
+    if not state.high_score_dirty:
+        return
+    try:
+        save_high_score(state.high_score)
+    except OSError:
+        return
+    state.high_score_dirty = False
+
+
 def main(stdscr) -> None:
-    hide_cursor()
+    prepare_screen()
     stdscr.nodelay(True)
     stdscr.timeout(0)
     has_color = init_colors()
@@ -480,41 +497,56 @@ def main(stdscr) -> None:
     grid_w, grid_h = compute_grid_size(height, width)
     state = new_game(high_score, grid_w, grid_h)
 
-    while state.running:
-        frame_start = time.monotonic()
+    try:
+        while state.running:
+            frame_start = time.monotonic()
 
-        # Tick frame counter for title screen animation
-        if not state.started:
-            state.frame_count += 1
+            # Tick frame counter for title screen animation
+            if not state.started:
+                state.frame_count += 1
 
-        action = handle_input(stdscr, state)
+            action = handle_input(stdscr, state)
 
-        if action == "quit":
-            state.running = False
-            break
-        elif action == "restart":
-            if state.high_score_dirty:
-                save_high_score(state.high_score)
-            # Recompute grid in case terminal was resized
+            if action == "quit":
+                state.running = False
+                break
+            elif action == "restart":
+                # Recompute grid in case terminal was resized
+                height, width = stdscr.getmaxyx()
+                grid_w, grid_h = compute_grid_size(height, width)
+                state = new_game(state.high_score, grid_w, grid_h)
+                state.started = True
+                continue
+
             height, width = stdscr.getmaxyx()
-            grid_w, grid_h = compute_grid_size(height, width)
-            state = new_game(state.high_score, grid_w, grid_h)
-            state.started = True
-            continue
+            if (height < MIN_HEIGHT or width < MIN_WIDTH) and state.started and not state.is_dead:
+                state.is_paused = True
 
-        update(state)
-        render(stdscr, state, has_color)
+            update(state)
+            if state.is_dead:
+                persist_high_score(state)
+            render(stdscr, state, has_color)
 
-        elapsed = time.monotonic() - frame_start
-        sleep_ms = max(1, int((FRAME_TIME - elapsed) * 1000))
-        curses.napms(sleep_ms)
+            elapsed = time.monotonic() - frame_start
+            sleep_ms = max(1, int((FRAME_TIME - elapsed) * 1000))
+            curses.napms(sleep_ms)
+    finally:
+        persist_high_score(state)
 
-    if state.high_score_dirty:
-        save_high_score(state.high_score)
+
+def exit_on_hangup(*_) -> None:
+    # The kernel and the shell each send one; a second must not cut off the save.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    sys.exit(129)
 
 
 def run() -> None:
-    curses.wrapper(main)
+    # A closed window sends SIGHUP, whose default action skips main's finally.
+    signal.signal(signal.SIGHUP, exit_on_hangup)
+    try:
+        curses.wrapper(main)
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":
