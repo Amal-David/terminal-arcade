@@ -1,8 +1,10 @@
+import curses
 import random
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import MagicMock, patch
 
 from chess_game.core import (
     DIFFICULTIES,
@@ -26,9 +28,11 @@ from chess_game.game import (
     build_selected_move_text,
     clear_selection,
     drive_engine_turn,
+    handle_playing_input,
     legal_destinations_for_selection,
     move_cursor,
     piece_sprite,
+    render_board,
     process_command,
     select_or_play_cursor_square,
     start_new_game,
@@ -209,6 +213,67 @@ class ChessControlTests(unittest.TestCase):
         clear_selection(state, "cleared")
         self.assertIsNone(state.selected_square)
         self.assertEqual("cleared", state.message)
+
+    def type_keys(self, state: GameState, text: str) -> None:
+        keys = iter([*map(ord, text), -1])
+        handle_playing_input(MagicMock(getch=lambda: next(keys)), state)
+
+    def test_typed_moves_reach_the_prompt_intact(self) -> None:
+        for text in ("h2h4", "e7e8q", "exit"):
+            state = GameState()
+            start_new_game(state)
+            self.type_keys(state, text)
+            self.assertEqual(text, state.input_buffer)
+            self.assertEqual((6, 4), (state.cursor_row, state.cursor_col))
+            self.assertTrue(state.running)
+
+    def test_q_quits_and_x_cancels_when_nothing_is_typed(self) -> None:
+        state = GameState()
+        start_new_game(state)
+        state.selected_square = (6, 4)
+        self.type_keys(state, "x")
+        self.assertIsNone(state.selected_square)
+        self.type_keys(state, "q")
+        self.assertFalse(state.running)
+
+    def test_held_arrow_returns_between_repeats(self) -> None:
+        """A key repeating every 30 ms must not keep the board from redrawing."""
+        state = GameState()
+        start_new_game(state)
+        wait_ms = 100
+        reads = 0
+
+        def set_wait(value: int) -> None:
+            nonlocal wait_ms
+            wait_ms = value
+
+        def getch() -> int:
+            nonlocal reads
+            reads += 1
+            self.assertLess(reads, 50, "input loop never returned")
+            return curses.KEY_UP if wait_ms >= 30 else -1
+
+        handle_playing_input(MagicMock(getch=getch, timeout=set_wait), state)
+        self.assertEqual((5, 4), (state.cursor_row, state.cursor_col))
+
+    def test_footer_lines_never_cover_each_other(self) -> None:
+        """At the minimum height the typed move must be on screen, not below it."""
+        for height in (48, 49, 50, 51, 60):
+            for screen, expected in (
+                ("playing", ["the message", "> h2h4", "Your move"]),
+                ("gameover", ["the message", "White resigns.", "Enter starts a new game"]),
+            ):
+                state = GameState()
+                start_new_game(state)
+                state.screen, state.input_buffer = screen, "h2h4"
+                state.message, state.result_text = "the message", "White resigns."
+                stdscr = MagicMock()
+                stdscr.getmaxyx.return_value = (height, 108)
+                with patch("chess_game.game.curses.color_pair", return_value=0):
+                    render_board(stdscr, state, False)
+                rows = {call.args[0]: call.args[2] for call in stdscr.addstr.call_args_list}
+                for text in expected:
+                    self.assertTrue(any(text in row for row in rows.values()), (height, screen, text))
 
     def test_process_command_undo_clears_selection(self) -> None:
         state = GameState()

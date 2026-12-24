@@ -10,17 +10,20 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import random
-import socket
-import urllib.error
-import urllib.request
-from typing import Iterable
+import re
+import unicodedata
+from itertools import islice
 
 from wonder.data.fallback import FALLBACKS
 from wonder.storage import load_cache, save_cache
 
-USER_AGENT = "terminal-arcade-wonder/0.1 (+https://github.com/amaldavid/terminal-arcade)"
+USER_AGENT = "terminal-arcade-wonder/0.6"
 DEFAULT_TIMEOUT = 5
+MAX_RESPONSE_BYTES = 1024 * 1024
+FEED_ITEMS = 10
+SYSTEM_CA_FILE = "/etc/ssl/cert.pem"
 
 CATEGORIES = ["funny", "heartwarming", "weird", "inspiring"]
 SURPRISE = "surprise"
@@ -46,52 +49,48 @@ def _today() -> str:
     return _dt.date.today().isoformat()
 
 
-def _build_request(url: str, accept: str = "application/json") -> urllib.request.Request:
-    return urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": accept,
-        },
-    )
+def _ssl_context():
+    import ssl
+
+    context = ssl.create_default_context()
+    # python.org builds on macOS point at a CA file that is only there if the user ran an extra installer.
+    if ssl.get_default_verify_paths().cafile is None and os.path.exists(SYSTEM_CA_FILE):
+        context.load_verify_locations(SYSTEM_CA_FILE)
+    return context
+
+
+# The ambient hook imports this module on every tool call, so network and XML
+# modules are imported inside the functions that fetch.
+def _fetch_text(url: str, timeout: int, accept: str = "application/json") -> str:
+    import urllib.request
+
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
+    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
+        raw = resp.read(MAX_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise ValueError("response too large")
+    return raw.decode("utf-8", errors="replace")
 
 
 def _fetch_json(url: str, timeout: int) -> dict | list:
-    req = _build_request(url)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8", errors="replace")
-    return json.loads(raw)
+    return json.loads(_fetch_text(url, timeout))
+
+
+def _strip_controls(text: str) -> str:
+    """Drop characters that can drive the terminal, reorder text or fail to encode."""
+    return "".join(ch for ch in text if ch == "\n" or unicodedata.category(ch) not in ("Cc", "Cf", "Cs"))
 
 
 def _story(category: str, title: str, body: str, source: str, url: str | None, origin: str) -> dict:
     return {
         "category": category,
-        "title": (title or "").strip(),
-        "body": (body or "").strip(),
+        "title": _strip_controls(title or "").strip(),
+        "body": _strip_controls(body or "").strip(),
         "source": source,
-        "url": url,
+        "url": _strip_controls(url) if url else None,
         "fetched_at": _today(),
         "origin": origin,
     }
-
-
-def _pick_reddit_post(payload, seen_titles: Iterable[str] = ()) -> dict | None:
-    children = payload.get("data", {}).get("children", []) if isinstance(payload, dict) else []
-    skipped = set(seen_titles)
-    fallback = None
-    for child in children:
-        post = child.get("data", {}) if isinstance(child, dict) else {}
-        title = (post.get("title") or "").strip()
-        if not title:
-            continue
-        if fallback is None:
-            fallback = post
-        if post.get("stickied"):
-            continue
-        if title in skipped:
-            continue
-        return post
-    return fallback
 
 
 def _from_dadjoke(timeout: int) -> dict:
@@ -113,28 +112,44 @@ def _from_uselessfacts(timeout: int) -> dict:
     return _story("weird", "Did you know?", body, "uselessfacts.jsph.pl", src_url, "live")
 
 
-def _from_subreddit(category: str, subreddit: str, label: str, timeout: int, exclude_titles: list[str]) -> dict:
-    url = f"https://www.reddit.com/r/{subreddit}/top.json?t=day&limit=15"
-    payload = _fetch_json(url, timeout)
-    post = _pick_reddit_post(payload, exclude_titles)
-    if not post:
-        raise ValueError("no reddit posts found")
-    title = (post.get("title") or "").strip()
-    body = (post.get("selftext") or "").strip()
-    permalink = post.get("permalink")
-    full_url = f"https://www.reddit.com{permalink}" if permalink else post.get("url")
-    if not body:
-        body = f"From r/{subreddit}. Read the full story at the link below."
-    return _story(category, title, body, label, full_url, "live")
+def _plain_text(markup: str) -> str:
+    import html
+
+    return " ".join(html.unescape(re.sub(r"<[^<>]*>", " ", markup)).split())
 
 
-def _fallback_story(category: str, seed_extra: str = "") -> dict:
+def _from_rss(category: str, url: str, source: str, timeout: int, exclude_titles: list[str]) -> dict:
+    import textwrap
+    import xml.etree.ElementTree as ET
+
+    feed = _fetch_text(url, timeout, accept="application/rss+xml")
+    # Entities can only be declared in a DOCTYPE; refusing one rules out expansion attacks.
+    if "<!DOCTYPE" in feed:
+        raise ValueError("feed declares a doctype")
+    stories = []
+    for item in islice(ET.fromstring(feed).iter("item"), FEED_ITEMS):
+        title = _plain_text((item.findtext("title") or "")[:300])
+        # WordPress ends each description with a "The post ... appeared first on ..." paragraph.
+        excerpt = (item.findtext("description") or "").split("<p>The post <a ")[0]
+        body = _plain_text(excerpt[:4000]).replace(" […]", "…")
+        if title and body and title not in exclude_titles:
+            stories.append((title, body, (item.findtext("link") or "").strip()))
+    if not stories:
+        raise ValueError("no stories in feed")
+    title, body, link = random.choice(stories)
+    if not link.startswith(("https://", "http://")):
+        link = None
+    return _story(category, title, textwrap.shorten(body, 700, placeholder="…"), source, link, "live")
+
+
+def _fallback_story(category: str, current: dict | None = None) -> dict:
     bundle = FALLBACKS.get(category) or []
     if not bundle:
         return _story(category, "Wonder", "No fallback available.", "Bundled", None, "fallback")
-    seed = f"{_today()}|{category}|{seed_extra}"
-    rng = random.Random(seed)
-    pick = rng.choice(bundle)
+    if current:
+        pick = random.choice([s for s in bundle if s["body"] != current.get("body")])
+    else:
+        pick = random.Random(f"{_today()}|{category}|").choice(bundle)
     return _story(
         category,
         pick.get("title", "Wonder"),
@@ -145,25 +160,37 @@ def _fallback_story(category: str, seed_extra: str = "") -> dict:
     )
 
 
-def _try_fetch(category: str, timeout: int, exclude_titles: list[str] | None = None) -> dict:
-    excludes = exclude_titles or []
+def _try_fetch(category: str, timeout: int, exclude_titles: list[str]) -> dict:
     if category == "funny":
         return _from_dadjoke(timeout)
     if category == "weird":
         return _from_uselessfacts(timeout)
     if category == "heartwarming":
-        return _from_subreddit("heartwarming", "UpliftingNews", "r/UpliftingNews", timeout, excludes)
+        return _from_rss(
+            category, "https://www.goodnewsnetwork.org/feed/", "Good News Network", timeout, exclude_titles
+        )
     if category == "inspiring":
-        return _from_subreddit("inspiring", "MadeMeSmile", "r/MadeMeSmile", timeout, excludes)
+        return _from_rss(
+            category, "https://reasonstobecheerful.world/feed/", "Reasons to be Cheerful", timeout, exclude_titles
+        )
     raise ValueError(f"unknown category: {category}")
 
 
-def fetch_story(category: str, *, force_refresh: bool = False, timeout: int = DEFAULT_TIMEOUT) -> dict:
-    """Return a Story dict for `category`, using cache → network → fallback."""
+def fetch_story(
+    category: str,
+    *,
+    force_refresh: bool = False,
+    current: dict | None = None,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """Return a Story dict for `category`, using cache → network → fallback.
+
+    `current` is the story on screen; a refresh picks a different one.
+    """
     if category == SURPRISE:
         seed = f"{_today()}|surprise"
         pick = random.Random(seed).choice(CATEGORIES)
-        story = fetch_story(pick, force_refresh=force_refresh, timeout=timeout)
+        story = fetch_story(pick, force_refresh=force_refresh, current=current, timeout=timeout)
         return story
 
     today = _today()
@@ -175,16 +202,10 @@ def fetch_story(category: str, *, force_refresh: bool = False, timeout: int = DE
         cached["origin"] = "cache"
         return cached
 
-    exclude_titles: list[str] = []
-    if force_refresh and category in day:
-        prev = day[category]
-        if isinstance(prev, dict) and prev.get("title"):
-            exclude_titles.append(prev["title"])
-
     try:
-        story = _try_fetch(category, timeout, exclude_titles)
-    except (urllib.error.URLError, urllib.error.HTTPError, socket.timeout, json.JSONDecodeError, ValueError, OSError, TimeoutError):
-        return _fallback_story(category, seed_extra="refresh" if force_refresh else "")
+        story = _try_fetch(category, timeout, [current["title"]] if current else [])
+    except Exception:  # noqa: BLE001 — a bad response of any kind means an offline pick
+        return _fallback_story(category, current)
 
     cache.setdefault(today, {})[category] = story
     try:

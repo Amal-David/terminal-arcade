@@ -61,9 +61,11 @@ class StoryScreen:
         if not force_refresh:
             self.story = None
 
+        current = self.story
+
         def worker():
             try:
-                story = fetch_story(self.category, force_refresh=force_refresh)
+                story = fetch_story(self.category, force_refresh=force_refresh, current=current)
                 with self._lock:
                     self.story = story
                     self.fetching = False
@@ -162,23 +164,27 @@ class StoryScreen:
 
         # Title
         title_y = 4
-        safe_addstr(
-            stdscr, title_y, text_left, title,
-            curses.color_pair(TITLE_HIGHLIGHT) | curses.A_BOLD,
-        )
+        fav_label = " ♥ saved "
+        title_lines = wrap_text(title, text_width - len(fav_label))
+        for i, line in enumerate(title_lines):
+            safe_addstr(
+                stdscr, title_y + i, text_left, line,
+                curses.color_pair(TITLE_HIGHLIGHT) | curses.A_BOLD,
+            )
 
         # Saved indicator
         if self.is_favorite():
-            fav_label = " ♥ saved "
             safe_addstr(
                 stdscr, title_y, max(text_left, w - len(fav_label) - 4),
                 fav_label, curses.color_pair(SAVED_HEART) | curses.A_BOLD,
             )
 
         # Body
-        body_y = title_y + 2
+        body_y = title_y + len(title_lines) + 1
         body_lines = wrap_text(body, text_width)
-        max_lines = max(0, h - body_y - 4)
+        url_lines = [url[i:i + text_width] for i in range(0, len(url), text_width)][:2]
+        src_y = h - 2 - max(1, len(url_lines))
+        max_lines = max(0, src_y - body_y - 1)
         if self._scroll > max(0, len(body_lines) - max_lines):
             self._scroll = max(0, len(body_lines) - max_lines)
         visible = body_lines[self._scroll:self._scroll + max_lines]
@@ -197,12 +203,11 @@ class StoryScreen:
             "fallback": ("offline pick", ORIGIN_OFFLINE),
         }.get(origin, ("today's pick", FRAME))
 
-        src_y = h - 3
         src_text = f"Source: {source}" if source else "Source: —"
         safe_addstr(stdscr, src_y, text_left, src_text, curses.color_pair(FRAME))
         safe_addstr(
             stdscr, src_y, max(text_left + len(src_text) + 2, text_right - len(origin_label) - 2),
             f"({origin_label})", curses.color_pair(origin_color) | curses.A_BOLD,
         )
-        if url:
-            safe_addstr(stdscr, src_y + 1, text_left, url, curses.A_DIM)
+        for i, line in enumerate(url_lines):
+            safe_addstr(stdscr, src_y + 1 + i, text_left, line, curses.A_DIM)

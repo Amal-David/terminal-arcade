@@ -40,20 +40,20 @@ def init_colors():
 
     curses.init_pair(SHELF_FRAME, curses.COLOR_CYAN, -1)
     curses.init_pair(TITLE_HIGHLIGHT, curses.COLOR_YELLOW, -1)
-    curses.init_pair(BODY_TEXT, curses.COLOR_WHITE, -1)
+    curses.init_pair(BODY_TEXT, -1, -1)
     curses.init_pair(GENRE_MOTIVATION, curses.COLOR_GREEN, -1)
     curses.init_pair(GENRE_ROMANCE, curses.COLOR_MAGENTA, -1)
     curses.init_pair(GENRE_STARTUP, curses.COLOR_BLUE, -1)
     curses.init_pair(FAVORITE_HEART, curses.COLOR_RED, -1)
     curses.init_pair(SEARCH_INPUT, curses.COLOR_WHITE, curses.COLOR_BLUE)
     curses.init_pair(MOOD_TAG, curses.COLOR_CYAN, -1)
-    curses.init_pair(QUOTE_TEXT, curses.COLOR_WHITE, -1)
+    curses.init_pair(QUOTE_TEXT, -1, -1)
 
     # Extended-palette hues keep all 8 genres distinct; basic-color fallbacks
     # for terminals without 256-color support.
     extended = curses.COLORS >= 256
     curses.init_pair(GENRE_FICTION, curses.COLOR_CYAN, -1)
     curses.init_pair(GENRE_SCIENCE, curses.COLOR_YELLOW, -1)
-    curses.init_pair(GENRE_PHILOSOPHY, 183 if extended else curses.COLOR_WHITE, -1)
+    curses.init_pair(GENRE_PHILOSOPHY, 183 if extended else -1, -1)
     curses.init_pair(GENRE_PSYCHOLOGY, 208 if extended else curses.COLOR_RED, -1)
-    curses.init_pair(GENRE_HISTORY, 108 if extended else curses.COLOR_WHITE, -1)
+    curses.init_pair(GENRE_HISTORY, 108 if extended else -1, -1)

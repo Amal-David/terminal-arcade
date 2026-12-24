@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import curses
 import unicodedata
+from functools import lru_cache
 
 
+@lru_cache(maxsize=4096)
 def _cell_width(ch: str) -> int:
     if unicodedata.category(ch) in ("Mn", "Me", "Cf", "Cc"):
         return 0

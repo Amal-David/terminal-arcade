@@ -28,7 +28,7 @@ def init_colors() -> None:
 
     curses.init_pair(FRAME, curses.COLOR_CYAN, -1)
     curses.init_pair(TITLE_HIGHLIGHT, curses.COLOR_YELLOW, -1)
-    curses.init_pair(BODY_TEXT, curses.COLOR_WHITE, -1)
+    curses.init_pair(BODY_TEXT, -1, -1)
     curses.init_pair(CAT_FUNNY, curses.COLOR_YELLOW, -1)
     curses.init_pair(CAT_HEART, curses.COLOR_MAGENTA, -1)
     curses.init_pair(CAT_WEIRD, curses.COLOR_CYAN, -1)

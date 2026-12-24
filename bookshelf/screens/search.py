@@ -28,7 +28,7 @@ class SearchScreen:
 
     def _update_results(self) -> None:
         self.results = filter_books(self.all_books, query=self.query if self.query else None)
-        self.cursor = min(self.cursor, max(0, len(self.results) - 1))
+        self.cursor = 0
         self.scroll_offset = 0
 
     def selected_book(self) -> Book | None:
@@ -46,7 +46,7 @@ class SearchScreen:
         elif key in (curses.KEY_UP,):
             self.cursor = max(0, self.cursor - 1)
         elif key in (curses.KEY_DOWN,):
-            self.cursor = min(len(self.results) - 1, self.cursor + 1)
+            self.cursor = max(0, min(len(self.results) - 1, self.cursor + 1))
         elif key in (10, 13, curses.KEY_ENTER):
             if self.results:
                 return "open"

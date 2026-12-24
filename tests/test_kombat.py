@@ -5,6 +5,9 @@ from unittest.mock import patch
 import kombat_game.game as kombat
 
 
+BASIC_ATTACKS = ("punch", "kick", "low_kick", "heavy", "sweep", "throw")
+
+
 class FakeScreen:
     def __init__(self, height: int = 44, width: int = 132) -> None:
         self.height = height
@@ -22,6 +25,38 @@ class FakeScreen:
 
     def refresh(self) -> None:
         pass
+
+
+def walk_in(state: kombat.CombatState) -> None:
+    while kombat.move_fighter(state, "player", 1):
+        pass
+
+
+def play_match(player_index: int, seed: int, policy) -> str | None:
+    state = kombat.new_match(player_index)
+    rng = random.Random(seed)
+    policy_rng = random.Random(seed + 10_000)
+    for frame in range(kombat.ROUND_FRAMES * 10):
+        if state.phase == "match_over":
+            break
+        if state.phase == "round_over":
+            kombat.start_next_round(state)
+        policy(state, frame, policy_rng)
+        kombat.update_state(state, rng)
+    return state.match_winner
+
+
+def scripted_player(state: kombat.CombatState, frame: int, rng: random.Random) -> None:
+    """One input every 200 ms: walk fully in, mix attacks, block a fifth of the time."""
+    if frame % 4:
+        return
+    offset = state.enemy.x - state.player.x
+    if abs(offset) > kombat.MIN_FIGHTER_GAP:
+        kombat.move_fighter(state, "player", 1 if offset > 0 else -1)
+    elif rng.random() < 0.2:
+        kombat.start_block(state, "player")
+    else:
+        kombat.start_attack(state, "player", rng.choice(BASIC_ATTACKS))
 
 
 class TerminalKombatRulesTests(unittest.TestCase):
@@ -66,8 +101,7 @@ class TerminalKombatRulesTests(unittest.TestCase):
 
     def test_punch_in_range_deals_damage_and_builds_meter(self) -> None:
         state = kombat.new_match()
-        state.player.x = 20
-        state.enemy.x = 24
+        walk_in(state)
         starting_health = state.enemy.health
 
         self.assertTrue(kombat.start_attack(state, "player", "punch"))
@@ -76,16 +110,53 @@ class TerminalKombatRulesTests(unittest.TestCase):
         self.assertGreater(state.player.meter, 0)
         self.assertEqual("hit", state.enemy.action)
 
+    def test_every_basic_attack_connects_after_walking_in_and_whiffs_from_the_start(self) -> None:
+        for index, spec in enumerate(kombat.build_roster()):
+            for attack in BASIC_ATTACKS:
+                with self.subTest(fighter=spec.id, attack=attack):
+                    state = kombat.new_match(index)
+                    kombat.start_attack(state, "player", attack)
+                    self.assertEqual(state.enemy.spec.max_health, state.enemy.health)
+
+                    state = kombat.new_match(index)
+                    walk_in(state)
+                    kombat.start_attack(state, "player", attack)
+                    self.assertLess(state.enemy.health, state.enemy.spec.max_health)
+
+    def test_longer_attacks_connect_from_further_out(self) -> None:
+        def lands_after(steps: int, attack: str) -> bool:
+            state = kombat.new_match()
+            for _ in range(steps):
+                kombat.move_fighter(state, "player", 1)
+            kombat.start_attack(state, "player", attack)
+            return state.enemy.health < state.enemy.spec.max_health
+
+        first_step = {
+            attack: next(steps for steps in range(20) if lands_after(steps, attack))
+            for attack in ("sweep", "punch", "throw")
+        }
+
+        self.assertLess(first_step["sweep"], first_step["punch"])
+        self.assertLess(first_step["punch"], first_step["throw"])
+
+    def test_cpu_is_beatable_but_not_by_standing_still(self) -> None:
+        matches = [(index, seed) for index in range(3) for seed in range(40)]
+
+        wins = sum(play_match(index, seed, scripted_player) == "player" for index, seed in matches)
+        idle_winners = {play_match(index, seed, lambda *_: None) for index, seed in matches}
+
+        self.assertGreaterEqual(wins / len(matches), 0.4)
+        self.assertLessEqual(wins / len(matches), 0.8)
+        self.assertEqual({"enemy"}, idle_winners)
+
     def test_block_reduces_incoming_damage_and_builds_defender_meter(self) -> None:
         unblocked = kombat.new_match()
-        unblocked.player.x = 20
-        unblocked.enemy.x = 24
+        walk_in(unblocked)
         kombat.start_attack(unblocked, "player", "kick")
         unblocked_damage = unblocked.enemy.spec.max_health - unblocked.enemy.health
 
         blocked = kombat.new_match()
-        blocked.player.x = 20
-        blocked.enemy.x = 24
+        walk_in(blocked)
         self.assertTrue(kombat.start_block(blocked, "enemy"))
         kombat.tick_fighter(blocked.enemy)
         self.assertTrue(kombat.start_attack(blocked, "player", "kick"))
@@ -96,8 +167,7 @@ class TerminalKombatRulesTests(unittest.TestCase):
 
     def test_special_requires_and_consumes_meter(self) -> None:
         state = kombat.new_match()
-        state.player.x = 20
-        state.enemy.x = 34
+        walk_in(state)
 
         self.assertFalse(kombat.start_attack(state, "player", "special"))
         state.player.meter = kombat.ATTACKS["special"].meter_cost
@@ -117,8 +187,6 @@ class TerminalKombatRulesTests(unittest.TestCase):
 
     def test_expanded_actions_include_crouch_jump_throw_sweep_and_finisher(self) -> None:
         state = kombat.new_match()
-        state.player.x = 20
-        state.enemy.x = 35
 
         self.assertTrue(kombat.start_crouch(state, "player"))
         self.assertEqual("crouch", state.player.action)
@@ -137,7 +205,7 @@ class TerminalKombatRulesTests(unittest.TestCase):
         for _ in range(kombat.ATTACKS["sweep"].frames + kombat.ATTACKS["sweep"].cooldown):
             kombat.tick_fighter(state.player)
 
-        state.enemy.x = state.player.x + 5
+        walk_in(state)
         self.assertTrue(kombat.start_attack(state, "player", "throw"))
         self.assertLess(state.enemy.health, state.enemy.spec.max_health)
         for _ in range(kombat.ATTACKS["throw"].frames + kombat.ATTACKS["throw"].cooldown):
@@ -150,8 +218,7 @@ class TerminalKombatRulesTests(unittest.TestCase):
 
     def test_round_and_match_end_when_fighter_is_knocked_out(self) -> None:
         state = kombat.new_match()
-        state.player.x = 20
-        state.enemy.x = 24
+        walk_in(state)
         state.enemy.health = 1
 
         kombat.start_attack(state, "player", "punch")
@@ -162,8 +229,7 @@ class TerminalKombatRulesTests(unittest.TestCase):
         self.assertEqual("playing", state.phase)
 
         state.enemy.health = 1
-        state.player.x = 20
-        state.enemy.x = 24
+        walk_in(state)
         kombat.start_attack(state, "player", "punch")
 
         self.assertEqual("match_over", state.phase)
@@ -184,7 +250,7 @@ class TerminalKombatRulesTests(unittest.TestCase):
     def test_unmetered_cpu_advances_beyond_its_best_basic_reach(self) -> None:
         state = kombat.new_match()
         state.player.x = 30
-        state.enemy.x = 48
+        state.enemy.x = 30 + kombat.BODY_WIDTH + 15
         state.enemy.meter = 0
 
         action = kombat.choose_cpu_action(state, random.Random(0))
@@ -193,8 +259,7 @@ class TerminalKombatRulesTests(unittest.TestCase):
 
     def test_cpu_can_choose_richer_close_range_actions(self) -> None:
         state = kombat.new_match()
-        state.player.x = 30
-        state.enemy.x = 37
+        walk_in(state)
 
         actions = {kombat.choose_cpu_action(state, random.Random(seed)) for seed in range(20)}
 
@@ -231,6 +296,36 @@ class TerminalKombatRulesTests(unittest.TestCase):
 
         self.assertEqual(kombat.MAX_CATCH_UP_STEPS, update_state.call_count)
         self.assertEqual(now, next_tick)
+
+    def test_fight_stops_while_terminal_is_too_small(self) -> None:
+        screen = FakeScreen()
+        clock = [0.0]
+        ticks_by_width: dict[int, int] = {132: 0, 80: 0}
+        script = [(132, 10)] + [(132, -1)] * 5 + [(80, ord("j"))] * 50 + [(132, -1)] * 5 + [(80, ord("q"))]
+
+        def getch() -> int:
+            screen.width, key = script.pop(0)
+            clock[0] += kombat.FRAME_TIME
+            return key
+
+        def count_tick(state, rng) -> None:
+            self.assertEqual("idle", state.player.action)
+            ticks_by_width[screen.width] += 1
+
+        screen.keypad = screen.timeout = lambda _: None
+        screen.getch = getch
+        with (
+            patch("kombat_game.game.prepare_screen"),
+            patch("kombat_game.game.init_colors", return_value=False),
+            patch("kombat_game.game.time.monotonic", lambda: clock[0]),
+            patch("kombat_game.game.time.sleep"),
+            patch("kombat_game.game.update_state", count_tick),
+        ):
+            kombat.main(screen)
+
+        self.assertEqual(0, ticks_by_width[80])
+        self.assertIn(ticks_by_width[132], range(8, 12))
+        self.assertEqual([], script)
 
 
 if __name__ == "__main__":

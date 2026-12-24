@@ -1,8 +1,8 @@
 """Curated offline fallback content per category.
 
 Used when the internet fetch fails. Each entry maps to the Story shape used by
-the fetcher. Picks are deterministic per (date, category) so the same offline
-day yields the same fallback.
+the fetcher. The first pick is deterministic per (date, category) so the same
+offline day opens on the same fallback; a refresh picks a different one.
 """
 
 from __future__ import annotations

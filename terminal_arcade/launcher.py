@@ -202,7 +202,7 @@ def build_entries() -> list[ArcadeEntry]:
             category=GAME_CATEGORY,
             subtitle="Rule-based strategy duel",
             blurb="Play White against a built-in engine on a full-screen pixel board with denser piece sprites and legal-move hints.",
-            controls="Arrows or hjkl move cursor  |  Space/Enter select  |  X cancel  |  undo/new/resign",
+            controls="Arrows move cursor  |  Space/Enter select  |  X cancel  |  undo/new/resign",
             min_size=(108, 48),
             launch=launch_chess,
         ),

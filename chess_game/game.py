@@ -392,22 +392,23 @@ def render_board(stdscr, state: GameState, has_color: bool) -> None:
     else:
         state_line += "  Your move" if state.position.white_to_move else "  Engine to move"
         state_attr = success_attr
+    if state.screen == "gameover":
+        state_line, state_attr = state.result_text, danger_attr
     safe_addstr(stdscr, bottom_y, max(1, (width - len(state_line)) // 2), state_line, state_attr)
 
-    controls = "Arrows/hjkl move   Space/Enter select   X/Backspace cancel   type e2e4   undo new resign q"
-    safe_addstr(stdscr, bottom_y + 1, max(1, (width - len(controls)) // 2), controls, curses.A_DIM)
-
-    prompt = f"> {state.input_buffer}"
-    if state.input_buffer:
-        safe_addstr(stdscr, bottom_y + 2, max(1, (width - len(prompt)) // 2), prompt, accent_attr)
+    controls_attr = curses.A_DIM
+    if state.screen == "gameover":
+        controls = "Enter starts a new game. Esc quits."
+    elif state.input_buffer:
+        controls = f"> {state.input_buffer}   Enter play   Backspace delete   Esc quit"
+        controls_attr = accent_attr
+    else:
+        controls = "Arrows move   Space/Enter select   X/Backspace cancel   type e2e4, undo, new or resign   Q/Esc quit"
+    safe_addstr(stdscr, bottom_y + 1, max(1, (width - len(controls)) // 2), controls, controls_attr)
 
     message_attr = danger_attr if "Illegal" in state.message or "Unknown" in state.message else success_attr
     if state.message:
-        safe_addstr(stdscr, height - 3, max(1, (width - len(state.message)) // 2), state.message, message_attr)
-
-    if state.screen == "gameover":
-        safe_addstr(stdscr, height - 5, max(1, (width - len(state.result_text)) // 2), state.result_text, danger_attr)
-        safe_addstr(stdscr, height - 2, max(1, (width - 32) // 2), "Enter starts a new game. Q quits.", curses.A_DIM)
+        safe_addstr(stdscr, bottom_y - 1, max(1, (width - len(state.message)) // 2), state.message, message_attr)
     stdscr.refresh()
 
 
@@ -481,6 +482,7 @@ def handle_title_input(stdscr, state: GameState) -> None:
         key = stdscr.getch()
         if key == -1:
             return
+        stdscr.timeout(0)
         if key in (ord("q"), ord("Q"), 27):
             state.running = False
             return
@@ -504,22 +506,23 @@ def handle_playing_input(stdscr, state: GameState) -> None:
         key = stdscr.getch()
         if key == -1:
             return
-        if key in (ord("q"), ord("Q"), 27):
+        stdscr.timeout(0)
+        if key == 27 or (key in (ord("q"), ord("Q")) and not state.input_buffer):
             state.running = False
             return
-        if key in (curses.KEY_UP, ord("k"), ord("K")):
+        if key == curses.KEY_UP:
             move_cursor(state, -1, 0)
             continue
-        if key in (curses.KEY_DOWN, ord("j"), ord("J")):
+        if key == curses.KEY_DOWN:
             move_cursor(state, 1, 0)
             continue
-        if key in (curses.KEY_LEFT, ord("h"), ord("H")):
+        if key == curses.KEY_LEFT:
             move_cursor(state, 0, -1)
             continue
-        if key in (curses.KEY_RIGHT, ord("l"), ord("L")):
+        if key == curses.KEY_RIGHT:
             move_cursor(state, 0, 1)
             continue
-        if key in (ord("x"), ord("X")):
+        if key in (ord("x"), ord("X")) and not state.input_buffer:
             clear_selection(state, "Selection cleared.")
             continue
         if key in (10, 13, curses.KEY_ENTER):
@@ -597,7 +600,6 @@ def main(stdscr) -> None:
     prepare_screen()
     stdscr.nodelay(True)
     stdscr.keypad(True)
-    stdscr.timeout(100)
     has_color = init_colors()
 
     state = GameState()
@@ -607,6 +609,8 @@ def main(stdscr) -> None:
     state.message = f"Starting on {DIFFICULTIES[state.difficulty_key].label}."
 
     while state.running:
+        # The input handlers drop this to 0 after the first key of a burst.
+        stdscr.timeout(100)
         height, width = stdscr.getmaxyx()
         if height < MIN_HEIGHT or width < MIN_WIDTH:
             render_small_terminal(stdscr, height, width)
