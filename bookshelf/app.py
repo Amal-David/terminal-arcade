@@ -13,7 +13,15 @@ from bookshelf.screens.book_detail import BookDetailScreen
 from bookshelf.screens.collection import CollectionScreen
 from bookshelf.screens.search import SearchScreen
 from bookshelf.screens.shelf import ShelfScreen
-from bookshelf.storage import increment_stats, load_state, set_mark
+from bookshelf.skill.config import load_recent_quotes
+from bookshelf.storage import (
+    format_quote,
+    increment_stats,
+    load_state,
+    set_mark,
+    set_quote_saved,
+)
+from bookshelf.ui.clipboard import copy_text
 from bookshelf.ui.colors import init_colors
 from bookshelf.ui.widgets import draw_help_overlay
 
@@ -32,6 +40,8 @@ HELP_BINDINGS = [
     ("←/→ n/p", "Browse quotes (detail)"),
     ("m", "Read on/off (detail)"),
     ("w", "Want to read on/off (detail)"),
+    ("y", "Copy quote (detail)"),
+    ("s", "Save or remove (Quotes tab)"),
     ("PgUp/PgDn", "Scroll fast"),
     ("?", "This help"),
 ]
@@ -116,11 +126,19 @@ def main(stdscr) -> None:
             screen_stack.append(SearchScreen(all_books))
         elif action == "collection":
             state.update(load_state())
-            screen_stack.append(CollectionScreen(all_books, state))
+            screen_stack.append(CollectionScreen(all_books, state, load_recent_quotes()))
         elif action in MARK_ACTIONS:
             mark = MARK_ACTIONS[action]
             title = current.selected_book().title
             state.update(set_mark(mark, title, title not in state[mark]))
+        elif action == "copy":
+            quote = current.selected_quote()
+            current.show_notice(
+                copy_text(format_quote(quote.text, quote.book_title, quote.author))
+            )
+        elif action == "toggle_quote":
+            quote = current.selected_quote()
+            state.update(set_quote_saved(quote, quote not in state["saved_quotes"]))
         elif action == "help":
             show_help = True
         elif isinstance(current, BookDetailScreen) and key in (

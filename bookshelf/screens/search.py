@@ -1,7 +1,8 @@
-"""Search screen — live-filter books by title or author."""
+"""Search screen — live, ranked search over the catalog."""
 
 from __future__ import annotations
 
+import codecs
 import curses
 
 from bookshelf.data.books import Book, filter_books
@@ -17,11 +18,13 @@ from bookshelf.ui.widgets import draw_status_bar, safe_addstr
 
 
 class SearchScreen:
-    """Search and filter books by title or author."""
+    """Search books by any word in their title, author, details or summary."""
 
     def __init__(self, books: list[Book]):
         self.all_books = books
         self.query = ""
+        # getch returns an accented letter one UTF-8 byte at a time.
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="ignore")
         self.results: list[Book] = list(books)
         self.cursor = 0
         self.scroll_offset = 0
@@ -54,9 +57,11 @@ class SearchScreen:
             if self.query:
                 self.query = self.query[:-1]
                 self._update_results()
-        elif 32 <= key <= 126:
-            self.query += chr(key)
-            self._update_results()
+        elif 32 <= key <= 126 or 128 <= key <= 255:
+            typed = self._decoder.decode(bytes([key]))
+            if typed.isprintable() and typed:
+                self.query += typed
+                self._update_results()
 
         return None
 

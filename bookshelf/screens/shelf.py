@@ -179,7 +179,8 @@ class ShelfScreen:
             is_selected = book_idx == self.cursor
 
             # Build the line
-            genre_icon = GENRE_ICONS.get(book.genre, "●")
+            genre = book.genre if self.current_genre == "all" else self.current_genre
+            genre_icon = GENRE_ICONS.get(genre, "●")
             fav = "♥" if book.title in self.state["favorites"] else " "
             title_part = truncate(book.title, 35)
             author_part = truncate(book.author, 25)
@@ -208,11 +209,11 @@ class ShelfScreen:
                         curses.color_pair(FAVORITE_HEART) | curses.A_BOLD,
                     )
                     safe_addstr(stdscr, row_y, 4, f"{genre_icon} ", curses.color_pair(
-                        GENRE_COLORS.get(book.genre, BODY_TEXT)
+                        GENRE_COLORS.get(genre, BODY_TEXT)
                     ))
                 else:
                     safe_addstr(stdscr, row_y, 2, f"  {genre_icon} ", curses.color_pair(
-                        GENRE_COLORS.get(book.genre, BODY_TEXT)
+                        GENRE_COLORS.get(genre, BODY_TEXT)
                     ))
 
                 safe_addstr(stdscr, row_y, 6, f"{title_part:<36}", curses.color_pair(BODY_TEXT))
