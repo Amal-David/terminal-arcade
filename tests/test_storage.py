@@ -1,7 +1,10 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+import snake_game.storage
+import tetris_game.storage
 from dino_game.storage import load_high_score, save_high_score, score_file_path
 
 
@@ -19,5 +22,15 @@ class StorageTests(unittest.TestCase):
             base_dir = Path(temp_dir)
             target = score_file_path(base_dir)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text("{bad json", encoding="utf-8")
-            self.assertEqual(load_high_score(base_dir), 0)
+            for text in ("{bad json", "[]", "null", "7", '"x"'):
+                target.write_text(text, encoding="utf-8")
+                self.assertEqual(load_high_score(base_dir), 0, text)
+
+    def test_snake_and_tetris_start_with_a_damaged_score_file(self) -> None:
+        for storage in (snake_game.storage, tetris_game.storage):
+            with TemporaryDirectory() as temp_dir:
+                target = Path(temp_dir) / "high_score.json"
+                with patch.object(storage, "data_dir", lambda *_: Path(temp_dir)):
+                    for text in ("{bad json", "[]", "null", '{"high_score": Infinity}'):
+                        target.write_text(text, encoding="utf-8")
+                        self.assertEqual(storage.load_high_score(), 0, (storage.__name__, text))

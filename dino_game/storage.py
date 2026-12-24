@@ -27,7 +27,7 @@ def load_high_score(base_dir: Path | None = None) -> int:
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return 0
 
-    score = payload.get("high_score", 0)
+    score = payload.get("high_score", 0) if isinstance(payload, dict) else 0
     if not isinstance(score, int):
         return 0
     return max(0, score)

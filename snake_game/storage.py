@@ -19,7 +19,7 @@ def load_high_score() -> int:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return int(data.get("high_score", 0))
-    except (FileNotFoundError, OSError, json.JSONDecodeError, TypeError, ValueError):
+    except (AttributeError, OSError, OverflowError, TypeError, ValueError):
         return 0
 
 

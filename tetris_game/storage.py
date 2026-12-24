@@ -21,7 +21,7 @@ def load_high_score(base_dir: Path | None = None) -> int:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
         return max(0, int(payload.get("high_score", 0)))
-    except (FileNotFoundError, OSError, json.JSONDecodeError, TypeError, ValueError):
+    except (AttributeError, OSError, OverflowError, TypeError, ValueError):
         return 0
 
 

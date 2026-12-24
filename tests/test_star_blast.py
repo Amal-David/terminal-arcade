@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import MagicMock, patch
 
 from star_blast.game import (
     ENEMY_SPECS,
@@ -22,6 +23,7 @@ from star_blast.game import (
     endless_wave_for_score,
     handle_playing_keys,
     handle_player_hit,
+    main,
     player_row,
     resolve_collisions,
 )
@@ -129,9 +131,19 @@ class StarBlastLogicTests(unittest.TestCase):
         self.assertGreaterEqual(ENEMY_SPECS["debris"].height, 3)
         self.assertGreaterEqual(ENEMY_SPECS["carrier"].width, PLAYER_WIDTH)
 
+    def test_ship_fires_by_itself_until_autofire_is_switched_off(self) -> None:
+        state = GameState(mode=MODE_ENDLESS, screen="playing", player_x=4)
+        handle_playing_keys(state, [], field_w=20, field_h=12)
+        self.assertEqual(1, len(state.bullets))
+
+        state.bullets.clear()
+        state.shot_cooldown = 0
+        handle_playing_keys(state, [ord("f")], field_w=20, field_h=12)
+        self.assertEqual([], state.bullets)
+
     def test_handle_playing_keys_supports_hold_buffer_and_autofire_toggle(self) -> None:
         audio = FakeAudio()
-        state = GameState(mode=MODE_ENDLESS, screen="playing", player_x=4)
+        state = GameState(mode=MODE_ENDLESS, screen="playing", player_x=4, autofire_enabled=False)
 
         handle_playing_keys(state, [ord(" ")], field_w=20, field_h=12, audio=audio)
 
@@ -162,6 +174,22 @@ class StarBlastLogicTests(unittest.TestCase):
 
 
 class StarBlastStorageTests(unittest.TestCase):
+    def test_interrupted_run_saves_its_score(self) -> None:
+        state = GameState(mode=MODE_ENDLESS, screen="playing", score=70, endless_high_score=50)
+        stdscr = MagicMock()
+        stdscr.getmaxyx.side_effect = KeyboardInterrupt
+        with (
+            patch("star_blast.game.prepare_screen"),
+            patch("star_blast.game.init_colors", return_value=False),
+            patch("star_blast.game.load_scores", return_value=load_scores(Path("missing"))),
+            patch("star_blast.game.GameState", return_value=state),
+            patch("star_blast.game.AudioManager"),
+            patch("star_blast.game.save_scores") as save,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            main(stdscr)
+        save.assert_called_once_with({"campaign_high_score": 0, "endless_high_score": 70})
+
     def test_scores_round_trip(self) -> None:
         with TemporaryDirectory() as temp_dir:
             base_dir = Path(temp_dir)

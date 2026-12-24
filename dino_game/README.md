@@ -45,6 +45,7 @@ py -m dino_game
 | `Left` / `Right` / `A` / `D` | Select dinosaur (title screen) |
 | `1`–`0` | Jump to dinosaur by number |
 | `P` | Pause / Resume |
+| `M` | Mute / Unmute |
 | `R` / `Space` / `Enter` | Restart after game over |
 | `Q` / `Esc` | Quit |
 
@@ -84,7 +85,7 @@ The roar meter charges over time. When full, press `X` to unleash a burst that d
 - +1 point per frame survived
 - Checkpoint sound every 100 points
 - Speed increases at score milestones (every 150 points)
-- High score saved locally to `~/.config/dino-run/high_score.json`
+- High score saved locally to `high_score.json` in `~/Library/Application Support/dino-run` on macOS or `~/.local/share/dino-run` on Linux
 
 ![Game Over](../assets/screenshots/dino_gameover.png)
 

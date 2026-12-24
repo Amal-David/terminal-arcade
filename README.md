@@ -49,7 +49,7 @@ Classic Nokia snake for your terminal. Wall collisions, speed progression, and b
 
 ### Tetris
 
-Classic endless block stacking with standard wall kicks, one next-piece preview, and level-based speed-up.
+Classic endless block stacking with standard wall kicks, a hold slot, a ghost piece, three previews, and level-based speed-up.
 
 ![Tetris — Gameplay](assets/screenshots/tetris_gameplay.png)
 
@@ -57,7 +57,7 @@ Classic endless block stacking with standard wall kicks, one next-piece preview,
 
 ### Chess
 
-Play White against a built-in rule-based engine on a full-screen pixel-art board with easy, medium, and hard difficulty levels.
+Play White against a built-in rule-based engine on a pixel-art board, or a compact board in windows down to 80x24, with easy, medium, and hard difficulty levels.
 
 ![Chess — Gameplay](assets/screenshots/chess_gameplay.png)
 
