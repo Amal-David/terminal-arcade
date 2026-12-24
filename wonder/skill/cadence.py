@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Configure how often the wonder hooks surface today's wonder.
 
-The Claude Code PostToolUse hook and the Codex turn-ended hook each pay
+The Claude Code PostToolUse hook and the Codex Stop hook each pay
 attention to a cadence value:
 
     daily    — fire at most once per local calendar day (the default)
@@ -73,7 +73,7 @@ def _show(config: dict) -> None:
     codex = config.get(CODEX_KEY, DEFAULT_CODEX_CADENCE)
     category = config.get(CATEGORY_KEY, DEFAULT_CATEGORY)
     print(f"Claude Code (PostToolUse):   {_describe(claude)}")
-    print(f"Codex (turn-ended):          {_describe(codex)}")
+    print(f"Codex (Stop):                {_describe(codex)}")
     print(f"Category:                    {category}")
     print()
     print("Common values: daily (default), off, or 5 / 10 / 20. Examples:")

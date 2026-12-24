@@ -1,4 +1,4 @@
-"""Shared quote selection logic used by Claude (hook.py) and Codex (codex_notify.py).
+"""Shared quote selection logic used by the Claude and Codex hooks.
 
 Picks a quote with variety: deprioritizes recently shown quotes and quotes
 already shown several times, exhausting the unseen pool before repeating.
@@ -27,13 +27,12 @@ def get_context_tags(input_data: dict) -> list[str]:
     tool_name = input_data.get("tool_name", "")
     text_sources.append(tool_name.lower())
 
-    command = input_data.get("command", "")
-    if command:
-        text_sources.append(command.lower())
-
-    file_path = input_data.get("file_path", "")
-    if file_path:
-        text_sources.append(file_path.lower())
+    tool_input = input_data.get("tool_input")
+    if isinstance(tool_input, dict):
+        # With the project path left in, a folder such as ~/new-app would match every call.
+        cwd = str(input_data.get("cwd") or "")
+        for key in ("command", "file_path"):
+            text_sources.append(str(tool_input.get(key) or "").replace(cwd, "").lower())
 
     combined = " ".join(text_sources)
 

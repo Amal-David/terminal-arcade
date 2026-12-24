@@ -1,0 +1,11 @@
+{
+  "session_id": "session",
+  "turn_id": "turn_id",
+  "transcript_path": "/home/user/transcript.jsonl",
+  "cwd": "/home/user/project",
+  "hook_event_name": "Stop",
+  "model": "mock",
+  "permission_mode": "default",
+  "stop_hook_active": false,
+  "last_assistant_message": "done"
+}

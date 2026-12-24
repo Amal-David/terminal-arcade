@@ -3,43 +3,25 @@
 from __future__ import annotations
 
 from polyglot.data.pairs import LanguagePair
-from polyglot.skill import installer
-from polyglot.skill.installer import HookOutcome, InstallResult
+from polyglot.storage import get_active_pair_id, set_active_pair_id
+from terminal_arcade import hook_installer
+from terminal_arcade.hook_installer import InstallResult
+
+_MARKERS = {
+    InstallResult.INSTALLED: "✓",
+    InstallResult.ALREADY_PRESENT: "✓",
+    InstallResult.FAILED: "✗",
+}
 
 
-def _short_status(label: str, present: bool) -> str:
-    marker = "✓" if present else "·"
-    state = "installed" if present else "not installed"
-    return f"  {marker} {label} hook: {state}"
-
-
-def _check_state() -> tuple[bool, bool]:
-    claude_settings_path = installer.claude_settings_path()
-    codex_path = installer.codex_config_path()
-
-    claude_present = False
+def _wait_for_enter() -> None:
     try:
-        settings = installer.read_claude_settings(claude_settings_path)
-        claude_present = installer._claude_hook_present(settings, installer.hook_command())
-    except Exception:
-        claude_present = False
-
-    codex_present = False
-    if codex_path.exists():
-        try:
-            text = codex_path.read_text(encoding="utf-8")
-            codex_present = installer._codex_hook_present(text, installer.codex_hook_command())
-        except Exception:
-            codex_present = False
-    return claude_present, codex_present
+        input("Press Enter to return to the cabinet...")
+    except EOFError:
+        pass
 
 
-def run_install_flow(
-    pair: LanguagePair,
-    *,
-    auto_confirm: bool = False,
-    print_only: bool = False,
-) -> list[HookOutcome]:
+def run_install_flow(pair: LanguagePair, *, print_only: bool = False) -> None:
     """Run the installer outside curses so input() works cleanly.
 
     Caller must restore curses afterward (see polyglot/app.py).
@@ -50,7 +32,15 @@ def run_install_flow(
     print(f"╚══════════════════════════════════════════════╝")
     print()
 
-    current = installer.get_active_pair_id()
+    current = get_active_pair_id()
+    if print_only:
+        hook_installer.print_snippets("polyglot")
+        print(f"Active pair: {current or '(none)'}. The hook shows the active pair; to make it {pair.id}, run")
+        print(f"  python3 -m polyglot.skill.installer set-pair {pair.id}")
+        print()
+        _wait_for_enter()
+        return
+
     if current and current != pair.id:
         print(f"Current active pair: {current} → will be replaced by {pair.id}")
     elif current == pair.id:
@@ -58,47 +48,18 @@ def run_install_flow(
     else:
         print(f"Current active pair: (none — first install)")
     print()
-
-    claude_present, codex_present = _check_state()
-    print(_short_status("Claude", claude_present))
-    print(_short_status("Codex ", codex_present))
+    for host, label in hook_installer.HOSTS.items():
+        print(f"  {label} hook: {hook_installer.status('polyglot', host)}")
     print()
 
-    if print_only:
-        print("=== Manual install: add to ~/.claude/settings.json ===")
-        print(installer.claude_snippet(installer.hook_command()))
-        print()
-        print("=== Manual install: add to ~/.codex/config.toml ===")
-        print(installer.codex_snippet(installer.codex_hook_command()))
-        installer.set_active_pair_id(pair.id)
-        print(f"\nActive pair set to {pair.id}. Reopen polyglot to switch later.")
-        return []
-
-    outcomes = installer.install_all(
-        pair_id=pair.id,
-        prompt=not auto_confirm,
-        claude_only=False,
-        codex_only=False,
-        print_only=False,
-    )
+    set_active_pair_id(pair.id)
+    outcomes = [hook_installer.install("polyglot", host) for host in hook_installer.HOSTS]
 
     print()
     print("--- Result ---")
     for outcome in outcomes:
-        marker = {
-            InstallResult.INSTALLED: "✓",
-            InstallResult.ALREADY_PRESENT: "✓",
-            InstallResult.DECLINED: "·",
-            InstallResult.FAILED: "✗",
-            InstallResult.PRINTED_FALLBACK: "→",
-            InstallResult.NOT_FOUND: "·",
-        }[outcome.result]
-        print(f"  {marker} {outcome.target}: {outcome.result.value} — {outcome.message.splitlines()[0]}")
+        print(f"  {_MARKERS.get(outcome.result, '·')} {outcome.target}: {outcome.result.value} — {outcome.message}")
     print()
     print(f"Active pair: {pair.id}.  Run `python3 -m polyglot.skill.cadence` to change frequency.")
     print()
-    try:
-        input("Press Enter to return to the cabinet...")
-    except EOFError:
-        pass
-    return outcomes
+    _wait_for_enter()

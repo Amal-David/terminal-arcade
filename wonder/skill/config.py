@@ -13,7 +13,6 @@ Cadence values:
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -21,7 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from terminal_arcade.platform import atomic_write_json, locked_json_update  # noqa: E402
+from terminal_arcade.platform import locked_json_update  # noqa: E402
 from wonder.storage import data_dir, load_config  # noqa: E402
 
 DEFAULT_CADENCE = "daily"
@@ -40,21 +39,6 @@ VALID_CATEGORIES = {"rotate", "funny", "heartwarming", "weird", "inspiring", "su
 
 def _state_path() -> Path:
     return data_dir() / HOOK_STATE_FILE
-
-
-def load_hook_state() -> dict:
-    try:
-        return json.loads(_state_path().read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return {}
-
-
-def save_hook_state(state: dict) -> None:
-    path = _state_path()
-    try:
-        atomic_write_json(path, state)
-    except OSError:
-        pass
 
 
 def update_hook_state(update):
