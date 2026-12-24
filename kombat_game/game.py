@@ -22,7 +22,12 @@ MIN_FIGHTER_GAP = 18
 # Must leave fighters at MIN_FIGHTER_GAP within the shortest reach: Nyx's throw, 5.
 BODY_WIDTH = 13
 # Chance per frame. A fixed interval would phase-lock with attack and stun lengths.
-CPU_DECISION_CHANCE = 0.092
+CPU_DECISION_CHANCE = 0.085
+# The CPU guards and counters a basic move that already landed CPU_READ_REPEATS times
+# in the player's last CPU_READ_MEMORY hits. Without this, stun outlasts recovery and
+# repeating one key wins every match, however fast the CPU decides.
+CPU_READ_MEMORY = 6
+CPU_READ_REPEATS = 2
 ROUND_SECONDS = 70
 ROUND_FRAMES = ROUND_SECONDS * FPS
 METER_MAX = 100
@@ -150,6 +155,7 @@ class FighterState:
     combo: int = 0
     combo_timer: int = 0
     y_offset: int = 0
+    recent_hits: tuple[AttackName, ...] = ()
 
 
 @dataclass
@@ -175,6 +181,7 @@ class CombatState:
     player_score: int = 0
     last_winner: Side | None = None
     match_winner: Side | None = None
+    cpu_counter_ready: bool = False
     effects: list[VisualEffect] | None = None
     running: bool = True
 
@@ -801,13 +808,20 @@ def start_attack(state: CombatState, side: Side, attack: AttackName) -> bool:
 
 def _deal_damage(state: CombatState, attacker_side: Side, attack: AttackSpec) -> None:
     attacker, defender = _side_pair(state, attacker_side)
-    blocked = defender.block_timer > 0 and defender.health > 0 and not attack.unblockable
+    read = False
+    if attacker_side == "player" and attack.meter_cost == 0:
+        read = attacker.recent_hits.count(attack.action) >= CPU_READ_REPEATS
+        attacker.recent_hits = (*attacker.recent_hits, attack.action)[-CPU_READ_MEMORY:]
+    blocked = read or (defender.block_timer > 0 and defender.health > 0 and not attack.unblockable)
     damage = attack.damage
     if blocked:
         damage = max(1, damage // 3)
         defender.meter = min(METER_MAX, defender.meter + 9)
         attacker.meter = min(METER_MAX, attacker.meter + 3)
         state.message = f"{defender.spec.name} blocks {attack.label}!"
+        if read:
+            defender.hit_stun = defender.action_timer = defender.block_timer = defender.cooldown = 0
+            state.cpu_counter_ready = True
         _add_effect(state, "block", defender.x, 0)
     else:
         defender.hit_stun = attack.stun
@@ -826,7 +840,8 @@ def _deal_damage(state: CombatState, attacker_side: Side, attack: AttackSpec) ->
         _add_effect(state, "hit", defender.x, 0)
 
     defender.health = max(0, defender.health - damage)
-    _apply_knockback(state, defender, attacker.facing, attack.knockback)
+    if not read:
+        _apply_knockback(state, defender, attacker.facing, attack.knockback)
     state.message_timer = FPS
     _check_round_end(state)
 
@@ -948,11 +963,27 @@ def apply_cpu_action(state: CombatState, action: str) -> bool:
     return False
 
 
+def cpu_counter_action(state: CombatState) -> str:
+    """Return the hardest quick hit that reaches the player, or a step closer."""
+    distance = fighter_distance(state) - state.enemy.spec.reach_bonus
+    for attack in ("heavy", "sweep"):
+        if distance <= ATTACKS[attack].reach:
+            return attack
+    return "advance"
+
+
 def update_state(state: CombatState, rng: random.Random | None = None) -> None:
     if state.phase != "playing":
         return
 
-    if (rng or random).random() < CPU_DECISION_CHANCE:
+    if state.cpu_counter_ready and can_control(state.enemy):
+        action = cpu_counter_action(state)
+        apply_cpu_action(state, action)
+        state.cpu_counter_ready = action == "advance"
+        if not state.cpu_counter_ready and state.phase == "playing":
+            repeated = ATTACKS[state.player.recent_hits[-1]].label
+            state.message = f"{state.enemy.spec.name} reads your {repeated}! Mix up your moves."
+    elif (rng or random).random() < CPU_DECISION_CHANCE:
         apply_cpu_action(state, choose_cpu_action(state, rng))
     tick_fighter(state.player)
     tick_fighter(state.enemy)
@@ -1043,6 +1074,7 @@ def start_next_round(state: CombatState) -> bool:
     state.phase = "playing"
     state.last_winner = None
     state.effects = []
+    state.cpu_counter_ready = False
     state.message = f"Round {state.round_number} - FIGHT!"
     state.message_timer = FPS * 2
     return True
